@@ -1,0 +1,256 @@
+"""scheduler.py - the delivery queue and the brain of the system.
+
+It keeps the list of waiting jobs, picks which one runs next, sends the car
+its route, and tracks what the car is doing:
+
+    IDLE        at HOME, nothing to do
+    MOVING      driving to a stop
+    DELIVERING  parked at the stop, waiting for "Received" (or 10 seconds)
+    RETURNING   driving back to HOME
+    BLOCKED     something is in front of the car (it waits until it's clear)
+    LOST        the car lost the tape and stopped; someone has to put it back
+
+How the next job is picked:
+  1. HIGH priority before NORMAL. A NORMAL job that has waited 60+ seconds
+     counts as HIGH ("aging"), so nothing waits forever.
+  2. Same priority: the stop closest to where the car is now goes first.
+  3. Still tied: the job that came in first.
+
+After a delivery, if more jobs are waiting the car goes straight to the next
+stop instead of driving home first (fewer trips). It only returns HOME when
+the queue is empty.
+"""
+
+import threading
+import time
+
+import planner
+
+DELIVER_WAIT_S = 10      # how long the car waits at a stop for "Received"
+AGING_S = 60             # NORMAL jobs waiting this long count as HIGH
+ACK_TIMEOUT_S = 2        # resend GO if the car doesn't ACK within this time
+MAX_RESENDS = 3
+
+
+class Job:
+    def __init__(self, job_id, stop, priority):
+        self.id = job_id
+        self.stop = stop                  # "A", "B", "C" or "D"
+        self.priority = priority          # "HIGH" or "NORMAL"
+        self.created = time.time()
+        self.started = None
+        self.arrived = None
+        self.finished = None
+
+    def effective_priority(self, now):
+        """HIGH, or NORMAL that has waited too long (aging) -> also HIGH."""
+        if self.priority == "HIGH" or now - self.created >= AGING_S:
+            return "HIGH"
+        return "NORMAL"
+
+    def to_dict(self, now=None):
+        now = now or time.time()
+        return {
+            "id": self.id, "stop": self.stop, "priority": self.priority,
+            "aged": self.priority == "NORMAL" and self.effective_priority(now) == "HIGH",
+            "waited_s": round((self.started or now) - self.created),
+            "created": self.created, "started": self.started,
+            "arrived": self.arrived, "finished": self.finished,
+        }
+
+
+class Scheduler:
+    def __init__(self, car, speak):
+        self.car = car                    # CarLink or FakeCar: has .send(line)
+        self.speak = speak                # function that says a sentence out loud
+        self.lock = threading.Lock()      # web page and car messages arrive on different threads
+        self.queue = []                   # waiting jobs
+        self.history = []                 # finished jobs, newest first
+        self.log = []                     # every message, for completion tracking
+        self.next_id = 1
+
+        self.state = "IDLE"
+        self.state_before_block = None
+        self.node = planner.STOPS["HOME"]  # where the car is (it starts at HOME)
+        self.facing = "N"                  # and which way it faces
+        self.current = None                # the job being driven / delivered
+        self.trip = None                   # (letters, path, final_heading) of the trip in progress
+        self.crossings = 0
+        self.deliver_started = None
+        self.sent_at = None                # when we last sent GO (for the ACK timeout)
+        self.acked = True
+        self.resends = 0
+
+    # ---------------- called by the web page ----------------
+
+    def add_request(self, stop, priority):
+        if stop not in planner.STOPS or stop == "HOME":
+            raise ValueError(f"unknown stop {stop}")
+        if priority not in ("HIGH", "NORMAL"):
+            raise ValueError(f"unknown priority {priority}")
+        with self.lock:
+            job = Job(self.next_id, stop, priority)
+            self.next_id += 1
+            self.queue.append(job)
+            self.note(f"request #{job.id}: stop {stop}, {priority}")
+            return job.id
+
+    def received(self):
+        """Someone pressed "Received" at the stop."""
+        with self.lock:
+            if self.state == "DELIVERING":
+                self.finish_delivery("received")
+
+    def emergency_stop(self):
+        with self.lock:
+            self.car.send("STOP")
+            self.note("emergency stop pressed")
+
+    def reset_to_home(self):
+        """Use after the car was LOST or stopped: put it back at HOME facing north first."""
+        with self.lock:
+            if self.current and self.current.finished is None and self.state in ("MOVING", "LOST", "BLOCKED"):
+                self.queue.insert(0, self.current)     # try that job again
+            self.current = None
+            self.trip = None
+            self.node, self.facing = planner.STOPS["HOME"], "N"
+            self.state = "IDLE"
+            self.car.send("STOP")
+            self.note("car reset to HOME")
+
+    # ---------------- called for every line the car sends ----------------
+
+    def on_car_message(self, line):
+        with self.lock:
+            self.note(f"car: {line}")
+            parts = line.split(",")
+            kind = parts[0]
+            if kind == "ACK":
+                self.acked = True
+            elif kind == "CROSS":
+                self.crossings = int(parts[2])
+            elif kind == "BLOCKED":
+                if self.state != "BLOCKED":
+                    self.state_before_block = self.state
+                    self.state = "BLOCKED"
+                    self.speak("Obstacle ahead. Waiting.")
+            elif kind == "CLEAR":
+                if self.state == "BLOCKED":
+                    self.state = self.state_before_block
+            elif kind == "ARRIVED":
+                self.arrived()
+            elif kind == "LOST":
+                self.state = "LOST"
+                self.speak("I lost the line. Please put me back at home.")
+            elif kind == "READY":
+                self.note("car restarted")
+
+    # ---------------- the main loop: runs every 0.2 s ----------------
+
+    def tick(self):
+        with self.lock:
+            now = time.time()
+            # Resend GO if the car never said ACK.
+            if not self.acked and now - self.sent_at > ACK_TIMEOUT_S:
+                if self.resends < MAX_RESENDS:
+                    self.resends += 1
+                    self.note(f"no ACK, resending (try {self.resends})")
+                    self.send_go()
+                else:
+                    self.acked = True
+                    self.state = "LOST"
+                    self.note("car is not answering")
+
+            if self.state == "DELIVERING" and now - self.deliver_started > DELIVER_WAIT_S:
+                self.finish_delivery("timed out")
+
+            if self.state == "IDLE" and self.queue:
+                self.start_next_job()
+
+    # ---------------- helpers (always called with the lock held) ----------------
+
+    def pick_next(self):
+        """Choose the next job: priority (with aging), then distance, then age."""
+        now = time.time()
+
+        def sort_key(job):
+            rank = 0 if job.effective_priority(now) == "HIGH" else 1
+            distance = planner.route_length(self.node, planner.STOPS[job.stop])
+            return (rank, distance, job.created)
+
+        return min(self.queue, key=sort_key)
+
+    def start_next_job(self):
+        job = self.pick_next()
+        self.queue.remove(job)
+        self.current = job
+        job.started = time.time()
+        self.drive_to(planner.STOPS[job.stop])
+        self.state = "MOVING"
+        self.note(f"job #{job.id}: driving to {job.stop} ({self.trip[0]})")
+        self.speak(f"Delivering to stop {job.stop}")
+
+    def drive_to(self, goal):
+        self.trip = planner.plan_route(self.node, self.facing, goal)
+        self.crossings = 0
+        self.resends = 0
+        self.send_go()
+
+    def send_go(self):
+        job_id = self.current.id if self.current else 0
+        self.car.send(f"GO,{job_id},{self.trip[0]}")
+        self.sent_at = time.time()
+        self.acked = False
+
+    def arrived(self):
+        # The car is now at the end of the trip, facing the last heading.
+        self.node, self.facing = self.trip[1][-1], self.trip[2]
+        if self.state in ("MOVING", "BLOCKED") and self.current and self.current.arrived is None:
+            self.current.arrived = time.time()
+            self.state = "DELIVERING"
+            self.deliver_started = time.time()
+            self.speak(f"Delivery for stop {self.current.stop} has arrived")
+        else:
+            self.state = "IDLE"            # back at HOME
+            self.speak("Back home")
+
+    def finish_delivery(self, how):
+        job = self.current
+        job.finished = time.time()
+        self.history.insert(0, job)
+        self.note(f"job #{job.id} done ({how})")
+        self.current = None
+        if self.queue:
+            self.start_next_job()          # go straight to the next stop
+        else:
+            self.drive_to(planner.STOPS["HOME"])
+            self.state = "RETURNING"
+
+    def note(self, text):
+        self.log.insert(0, (time.time(), text))
+        del self.log[200:]
+
+    # ---------------- for the web page ----------------
+
+    def status(self):
+        with self.lock:
+            now = time.time()
+            waiting = sorted(self.queue, key=lambda j: (
+                0 if j.effective_priority(now) == "HIGH" else 1,
+                planner.route_length(self.node, planner.STOPS[j.stop]),
+                j.created))
+            here = [name for name, n in planner.STOPS.items() if n == self.node]
+            return {
+                "car": getattr(self, "car_kind", "real"),
+                "state": self.state,
+                "where": here[0] if here else str(self.node),
+                "facing": self.facing,
+                "current": self.current.to_dict(now) if self.current else None,
+                "route": self.trip[0] if self.trip else "",
+                "crossings": self.crossings,
+                "deliver_left_s": max(0, round(DELIVER_WAIT_S - (now - self.deliver_started)))
+                if self.state == "DELIVERING" else None,
+                "queue": [j.to_dict(now) for j in waiting],
+                "history": [j.to_dict(now) for j in self.history[:20]],
+                "log": [{"t": t, "text": text} for t, text in self.log[:40]],
+            }

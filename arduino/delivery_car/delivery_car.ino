@@ -1,0 +1,282 @@
+// delivery_car.ino - the program that runs on the robot car's Arduino.
+//
+// The car does NOT decide where to go. The Raspberry Pi does that and sends
+// the car a route as a list of letters, one letter per intersection:
+//   S = go straight   L = turn left   R = turn right   X = stop here (arrived)
+// Small letters at the very start are turns in place before driving off:
+//   r = spin right to the next line   l = spin left to the next line
+// (the Pi knows the map, so it works out how many lines a turn will pass)
+// Example: "GO,7,SRSX" means job 7: straight, right, straight, then stop.
+// Example: "GO,8,lSLSX" means: spin left onto the next line, then go.
+//
+// The car follows the black tape (same logic as our Lab 5), counts
+// intersections (all three sensors on black), does the next letter at each
+// one, and stops for obstacles (like Lab 5 part 2.2).
+//
+// Messages, one line each over the USB cable at 9600 baud:
+//   Pi -> car:  PING            car -> Pi:  PONG
+//               GO,<job>,<route>            ACK,<job>
+//               STOP                        CROSS,<job>,<n>   (passed intersection n)
+//                                           ARRIVED,<job>
+//                                           BLOCKED / CLEAR   (obstacle in front / gone)
+//                                           LOST,<job>        (lost the line, stopped)
+//                                           READY             (just started up)
+//
+// The HC-06 Bluetooth module must be unplugged: it uses the same pins (D0/D1)
+// as the USB cable.
+
+// ---------------- Pins (Elegoo V3, same as our labs) ----------------
+#define ENA 5
+#define ENB 6
+#define IN1 7
+#define IN2 8
+#define IN3 9
+#define IN4 11
+#define LT_LEFT 2
+#define LT_MIDDLE 4
+#define LT_RIGHT 10
+#define TRIG_PIN A5
+#define ECHO_PIN A4
+
+// ---------------- Settings to tune on the real track ----------------
+#define BLACK LOW              // what a line sensor reads over black tape (Lab 5 used LOW).
+                               // If the car acts backwards on the tape, change to HIGH.
+#define DRIVE_SPEED 150        // straight driving (Lab 5)
+#define STEER_SPEED 180        // small corrections while following (Lab 5 turns)
+#define SPIN_SPEED 180         // turning at an intersection
+#define NUDGE_MS 250           // drive forward this long at an intersection so the
+                               // wheels are on the crossing before turning
+#define CLEAR_CROSS_MS 200     // after "S", drive this long to get off the crossing
+#define TURN_TIMEOUT_MS 4000   // give up on a turn if no line is found by then
+#define LOST_MS 600            // all sensors off the line this long = lost
+#define STOP_CM 15             // obstacle closer than this = stop (Lab 5)
+#define GO_CM 20               // obstacle must be farther than this to go again
+
+// ---------------- What the car is doing ----------------
+enum State { IDLE, FOLLOWING, BLOCKED };
+State state = IDLE;
+
+String route = "";        // the letters still to do
+int job = 0;              // job number from the Pi, echoed back in replies
+int crossings = 0;        // intersections passed on this job
+unsigned long ignoreCrossUntil = 0;  // don't count the same crossing twice
+unsigned long offLineSince = 0;      // when all sensors last went off the line
+unsigned long lastSonar = 0;
+unsigned long clearSince = 0;
+String inLine = "";       // serial characters received so far
+
+void setup() {
+  pinMode(ENA, OUTPUT); pinMode(ENB, OUTPUT);
+  pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
+  pinMode(LT_LEFT, INPUT); pinMode(LT_MIDDLE, INPUT); pinMode(LT_RIGHT, INPUT);
+  pinMode(TRIG_PIN, OUTPUT); pinMode(ECHO_PIN, INPUT);
+  Serial.begin(9600);
+  stopMotors();
+  Serial.println("READY");
+}
+
+void loop() {
+  readSerial();                       // handle any message from the Pi
+
+  if (state == FOLLOWING) {
+    checkObstacle();
+    if (state == FOLLOWING) followLine();
+  } else if (state == BLOCKED) {
+    waitForClear();
+  }
+}
+
+// =================== Messages from the Pi ===================
+
+void readSerial() {
+  while (Serial.available() > 0) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (inLine.length() > 0) handleMessage(inLine);
+      inLine = "";
+    } else {
+      inLine += c;
+    }
+  }
+}
+
+void handleMessage(String msg) {
+  msg.trim();
+  if (msg == "PING") {
+    Serial.println("PONG");
+  } else if (msg == "STOP") {
+    stopMotors();
+    state = IDLE;
+    route = "";
+    Serial.println("STOPPED");
+  } else if (msg.startsWith("GO,")) {
+    // GO,<job>,<route>  e.g. GO,7,SRSX
+    int comma = msg.indexOf(',', 3);
+    if (comma < 0) { Serial.println("ERROR,bad GO"); return; }
+    job = msg.substring(3, comma).toInt();
+    route = msg.substring(comma + 1);
+    crossings = 0;
+    Serial.print("ACK,"); Serial.println(job);
+    startRoute();
+  } else {
+    Serial.print("ERROR,unknown "); Serial.println(msg);
+  }
+}
+
+void startRoute() {
+  // Turns in place before driving off. The car is parked centered on an
+  // intersection, so each spin stops on the next tape line it reaches.
+  while (route.length() > 0 && (route.charAt(0) == 'r' || route.charAt(0) == 'l')) {
+    spinUntilLine(route.charAt(0) == 'r' ? 1 : -1);
+    route.remove(0, 1);
+  }
+  state = FOLLOWING;
+  offLineSince = 0;
+  ignoreCrossUntil = millis() + 400;  // we may start on top of an intersection
+}
+
+// =================== Line following (from Lab 5) ===================
+
+bool onBlack(int pin) { return digitalRead(pin) == BLACK; }
+
+void followLine() {
+  bool left = onBlack(LT_LEFT);
+  bool middle = onBlack(LT_MIDDLE);
+  bool right = onBlack(LT_RIGHT);
+
+  // All three on black = we are on an intersection.
+  if (left && middle && right) {
+    if (millis() > ignoreCrossUntil) atIntersection();
+    else drive(DRIVE_SPEED, DRIVE_SPEED);
+    return;
+  }
+
+  if (left || middle || right) offLineSince = 0;
+
+  if (middle) {
+    drive(DRIVE_SPEED, DRIVE_SPEED);           // line under the middle: straight
+  } else if (left) {
+    drive(-STEER_SPEED, STEER_SPEED);          // line drifted left: turn left (Lab 5)
+  } else if (right) {
+    drive(STEER_SPEED, -STEER_SPEED);          // line drifted right: turn right (Lab 5)
+  } else {
+    // No sensor on the line. Keep going briefly (gaps, small wobbles),
+    // then stop and tell the Pi instead of wandering off.
+    if (offLineSince == 0) offLineSince = millis();
+    if (millis() - offLineSince > LOST_MS) {
+      stopMotors();
+      state = IDLE;
+      Serial.print("LOST,"); Serial.println(job);
+    }
+  }
+}
+
+// What to do at an intersection: the next letter of the route.
+void atIntersection() {
+  crossings++;
+  Serial.print("CROSS,"); Serial.print(job); Serial.print(","); Serial.println(crossings);
+
+  char next = route.length() > 0 ? route.charAt(0) : 'X';
+  if (route.length() > 0) route.remove(0, 1);
+
+  if (next == 'X') {                           // arrived
+    drive(DRIVE_SPEED, DRIVE_SPEED);
+    delay(NUDGE_MS);                           // park with the wheels on the crossing,
+    stopMotors();                              // so the next job can spin cleanly
+    state = IDLE;
+    Serial.print("ARRIVED,"); Serial.println(job);
+    return;
+  }
+  if (next == 'S') {                           // straight across
+    drive(DRIVE_SPEED, DRIVE_SPEED);
+    delay(CLEAR_CROSS_MS);
+  } else if (next == 'L' || next == 'R') {     // turn onto the side line
+    drive(DRIVE_SPEED, DRIVE_SPEED);
+    delay(NUDGE_MS);                           // wheels onto the crossing
+    spinUntilLine(next == 'R' ? 1 : -1);
+  }
+  ignoreCrossUntil = millis() + 400;
+}
+
+// Spin in place: first leave the line we're on, then stop as soon as the
+// middle sensor reaches the next line. direction: 1 = right, -1 = left.
+// At a crossing the next line is the side road, so this is a 90 degree turn.
+// On a plain piece of tape the next line is the same tape seen from the other
+// side, so the same steps make a 180 degree turn-around.
+void spinUntilLine(int direction) {
+  unsigned long start = millis();
+  drive(direction * SPIN_SPEED, -direction * SPIN_SPEED);
+  // 1. leave the line we're on now
+  while (onBlack(LT_MIDDLE) && millis() - start < TURN_TIMEOUT_MS) {}
+  delay(150);                                  // get clear of the tape edge
+  // 2. stop when the middle sensor reaches the next line
+  while (!onBlack(LT_MIDDLE) && millis() - start < TURN_TIMEOUT_MS) {}
+  stopMotors();
+  delay(100);
+}
+
+// =================== Obstacles (from Lab 5 part 2.2) ===================
+
+void checkObstacle() {
+  if (millis() - lastSonar < 100) return;      // measure 10 times a second
+  lastSonar = millis();
+  if (getDistanceCM() < STOP_CM) {
+    stopMotors();
+    state = BLOCKED;
+    clearSince = 0;
+    Serial.println("BLOCKED");
+  }
+}
+
+void waitForClear() {
+  if (millis() - lastSonar < 100) return;
+  lastSonar = millis();
+  if (getDistanceCM() > GO_CM) {
+    if (clearSince == 0) clearSince = millis();
+    if (millis() - clearSince > 1000) {        // clear for a full second
+      Serial.println("CLEAR");
+      state = FOLLOWING;
+      offLineSince = 0;
+    }
+  } else {
+    clearSince = 0;
+  }
+}
+
+int getDistanceCM() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  long duration = pulseIn(ECHO_PIN, HIGH, 25000);
+  if (duration == 0) return 999;               // no echo = nothing in front
+  return duration * 0.034 / 2;
+}
+
+// =================== Motors (leftsideMove/rightsideMove from Lab 6) ===================
+// Positive = forward, negative = backward, 0 = stop.
+
+void drive(int leftSpeed, int rightSpeed) {
+  leftsideMove(leftSpeed);
+  rightsideMove(rightSpeed);
+}
+
+void stopMotors() { drive(0, 0); }
+
+void leftsideMove(int speed) {
+  speed = constrain(speed, -255, 255);
+  analogWrite(ENA, abs(speed));
+  if (speed > 0)      { digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW); }
+  else if (speed < 0) { digitalWrite(IN1, LOW);  digitalWrite(IN2, HIGH); }
+  else                { digitalWrite(IN1, LOW);  digitalWrite(IN2, LOW); }
+}
+
+void rightsideMove(int speed) {
+  speed = constrain(speed, -255, 255);
+  analogWrite(ENB, abs(speed));
+  if (speed > 0)      { digitalWrite(IN3, LOW);  digitalWrite(IN4, HIGH); }
+  else if (speed < 0) { digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW); }
+  else                { digitalWrite(IN3, LOW);  digitalWrite(IN4, LOW); }
+}

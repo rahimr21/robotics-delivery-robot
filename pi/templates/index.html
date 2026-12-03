@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delivery Station</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#15171c; --mut:#5d6472; --line:#dfe2e7; --blue:#0a5cff; --red:#d1201a; --amber:#b77800; --green:#13804a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, -apple-system, sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px 40px; display:grid; gap:16px; grid-template-columns:1fr 1fr; }
+  header { grid-column:1/-1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+  h1 { margin:0; font-size:26px; }
+  h2 { margin:0 0 10px; font-size:17px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .wide { grid-column:1/-1; }
+  .state { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  .pill { font-weight:800; font-size:20px; padding:6px 14px; border-radius:999px; background:#e7efff; color:var(--blue); }
+  .pill.BLOCKED, .pill.LOST { background:#ffeceb; color:var(--red); }
+  .pill.DELIVERING { background:#fff4d6; color:var(--amber); }
+  .pill.IDLE { background:#e3f5ea; color:var(--green); }
+  .mut { color:var(--mut); }
+  .stops { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:10px 0; }
+  button { font:inherit; font-weight:700; min-height:48px; border-radius:10px; border:1.5px solid var(--ink); background:#fff; color:var(--ink); cursor:pointer; padding:0 14px; }
+  button:hover { background:var(--ink); color:#fff; }
+  button.stop { font-size:22px; }
+  button.primary { background:var(--blue); border-color:var(--blue); color:#fff; }
+  button.danger { border-color:var(--red); color:var(--red); }
+  button.danger:hover { background:var(--red); color:#fff; }
+  .prio { display:flex; gap:16px; align-items:center; }
+  ol, ul { margin:0; padding-left:22px; }
+  li { margin-bottom:6px; }
+  .tag { font-size:12px; font-weight:800; padding:1px 7px; border-radius:999px; background:#ffeceb; color:var(--red); margin-left:6px; }
+  .tag.aged { background:#fff4d6; color:var(--amber); }
+  .route { font:600 15px ui-monospace, Menlo, monospace; letter-spacing:2px; }
+  .route b { color:var(--blue); text-decoration:underline; }
+  .log { font:13px/1.6 ui-monospace, Menlo, monospace; max-height:260px; overflow:auto; }
+  .controls { display:flex; gap:8px; flex-wrap:wrap; }
+  @media (max-width:760px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Delivery Station</h1>
+    <div class="controls">
+      <button class="danger" id="stopBtn" type="button">Emergency stop</button>
+      <button id="resetBtn" type="button">Car is back at HOME</button>
+    </div>
+  </header>
+
+  <section class="card wide">
+    <h2>Robot</h2>
+    <div class="state">
+      <span class="pill" id="state">...</span>
+      <span id="where" class="mut"></span>
+      <span class="route" id="route"></span>
+      <button class="primary" id="receivedBtn" type="button" hidden>Received</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Request a delivery</h2>
+    <div class="prio">
+      <label><input type="radio" name="prio" value="NORMAL" checked> Normal</label>
+      <label><input type="radio" name="prio" value="HIGH"> High priority</label>
+    </div>
+    <div class="stops">
+      <button class="stop" type="button" data-stop="A">A</button>
+      <button class="stop" type="button" data-stop="B">B</button>
+      <button class="stop" type="button" data-stop="C">C</button>
+      <button class="stop" type="button" data-stop="D">D</button>
+    </div>
+    <p class="mut" id="msg">Pick a stop to add it to the queue.</p>
+  </section>
+
+  <section class="card">
+    <h2>Queue <span class="mut">(in the order it will run)</span></h2>
+    <ol id="queue"></ol>
+    <p class="mut" id="queueEmpty">Nothing waiting.</p>
+  </section>
+
+  <section class="card">
+    <h2>Finished deliveries</h2>
+    <ul id="history"></ul>
+  </section>
+
+  <section class="card">
+    <h2>Log</h2>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const post = (url, body) => fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+const time = t => new Date(t * 1000).toLocaleTimeString();
+const esc = s => String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+
+document.querySelectorAll("button[data-stop]").forEach(b => b.addEventListener("click", async () => {
+  const priority = document.querySelector("input[name=prio]:checked").value;
+  const r = await post("/api/request", {stop: b.dataset.stop, priority});
+  const data = await r.json();
+  $("msg").textContent = r.ok ? `Added request #${data.id} for stop ${b.dataset.stop} (${priority.toLowerCase()}).` : data.error;
+  refresh();
+}));
+$("receivedBtn").addEventListener("click", () => post("/api/received").then(refresh));
+$("stopBtn").addEventListener("click", () => post("/api/stop").then(refresh));
+$("resetBtn").addEventListener("click", () => post("/api/reset").then(refresh));
+
+async function refresh() {
+  let s;
+  try { s = await (await fetch("/api/status")).json(); } catch (e) { $("state").textContent = "NO CONNECTION"; return; }
+  $("state").textContent = s.state;
+  $("state").className = "pill " + s.state;
+  let where = (s.car === "pretend" ? "PRETEND CAR · " : "") + `At ${s.where}, facing ${s.facing}`;
+  if (s.current) where = `Job #${s.current.id} to stop ${s.current.stop} · ${where}`;
+  if (s.deliver_left_s !== null) where += ` · leaving in ${s.deliver_left_s}s`;
+  $("where").textContent = where;
+  // Show the route letters with the part already driven greyed out.
+  const letters = s.route.replace(/[rl]/g, "");
+  $("route").innerHTML = s.route && s.state !== "IDLE"
+    ? [...letters].map((c, i) => i < s.crossings ? `<span class="mut">${c}</span>` : i === s.crossings ? `<b>${c}</b>` : c).join("")
+    : "";
+  $("receivedBtn").hidden = s.state !== "DELIVERING";
+
+  $("queue").innerHTML = s.queue.map(j =>
+    `<li>#${j.id} → stop <b>${j.stop}</b>${j.priority === "HIGH" ? '<span class="tag">HIGH</span>' : ""}${j.aged ? '<span class="tag aged">waited 60s+</span>' : ""} <span class="mut">waiting ${j.waited_s}s</span></li>`).join("");
+  $("queueEmpty").hidden = s.queue.length > 0;
+  $("history").innerHTML = s.history.map(j =>
+    `<li>#${j.id} stop <b>${j.stop}</b> ${j.priority === "HIGH" ? "(high)" : ""} <span class="mut">done ${time(j.finished)}, took ${Math.round(j.finished - j.created)}s</span></li>`).join("") || '<li class="mut">None yet.</li>';
+  $("log").innerHTML = s.log.map(l => `<div><span class="mut">${time(l.t)}</span> ${esc(l.text)}</div>`).join("");
+}
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

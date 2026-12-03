@@ -1,0 +1,17 @@
+# delivery.service - makes the Pi start our app by itself at power-on,
+# and restart it if it ever crashes. Installed by setup_pi.sh.
+#   see it:      systemctl status delivery
+#   its output:  journalctl -u delivery -f
+[Unit]
+Description=Delivery robot dispatch station
+After=network-online.target sound.target
+
+[Service]
+User=rahim
+WorkingDirectory=/home/rahim/delivery
+ExecStart=/usr/bin/python3 -u app.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

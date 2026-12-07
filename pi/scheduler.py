@@ -21,9 +21,9 @@ stop instead of driving home first (fewer trips). It only returns HOME when
 the queue is empty.
 
 Replanning around obstacles: if the car stays BLOCKED for 5 seconds, the road
-it's on is marked closed (for 60 seconds), the car turns around, drives back
-to the crossing it came from, and takes the shortest route that avoids the
-closed road. If there's no other way to the stop, that delivery fails and the
+it's on is marked closed (for 60 seconds), the car backs up to the crossing it
+just passed, and takes the shortest route from there that avoids the closed
+road. If there's no other way to the stop, that delivery fails and the
 car goes home instead.
 """
 
@@ -277,7 +277,8 @@ class Scheduler:
         return True
 
     def replan(self):
-        """Blocked for REPLAN_S: close this road, turn around, take another way."""
+        """Blocked for REPLAN_S: close this road, back up to the crossing the car
+        just passed, and take another way from there."""
         self.replanned = True
         reached = self.trip[1]
         if self.crossings >= len(reached):
@@ -286,27 +287,30 @@ class Scheduler:
         ahead = reached[self.crossings]
         self.closed_roads[(behind, ahead)] = time.time() + CLOSED_ROAD_S
         road = f"{planner.node_name(behind)}-{planner.node_name(ahead)}"
-        back = planner.heading_between(ahead, behind)    # the way it faces after turning around
+        facing = planner.heading_between(behind, ahead)  # still facing the obstacle
 
+        # After backing up, the car is parked on `behind`, facing the blocked
+        # road: exactly like a normal start, so plan_route works as usual.
         delivering = self.state_before_block == "MOVING" and self.current is not None
         goal = planner.STOPS[self.current.stop] if delivering else planner.STOPS["HOME"]
-        plan = planner.plan_from_crossing(behind, back, goal, self.closed())
+        plan = planner.plan_route(behind, facing, goal, self.closed())
         if plan is None and delivering:
             stop = self.current.stop
             self.fail_job(f"road {road} blocked, no other way to stop {stop}", start_next=False)
             self.say(f"No other way to stop {stop}. Going home.")
             self.state_before_block = "RETURNING"
-            plan = planner.plan_from_crossing(behind, back, planner.STOPS["HOME"], self.closed())
+            plan = planner.plan_route(behind, facing, planner.STOPS["HOME"], self.closed())
         if plan is None:
             self.note(f"road {road} blocked and no way around it: waiting for it to clear")
             return
-        letters, nodes, heading = plan
-        self.trip = ("r" + letters, nodes, heading)   # r: spin around on the spot first
-        self.trip_from = ahead
+        letters, path, heading = plan
+        # B = back up to the crossing first. If the goal is that crossing, just stop there.
+        self.trip = ("B" + (letters or "X"), path[1:] or path, heading)
+        self.trip_from = behind
         self.crossings = 0
         self.resends = 0
         self.state = self.state_before_block
-        self.note(f"road {road} blocked: turning around, new route {self.trip[0]}")
+        self.note(f"road {road} blocked: backing up to {planner.node_name(behind)}, new route {self.trip[0]}")
         if delivering:
             self.say("Road blocked. Taking another way.")
         self.send_go()

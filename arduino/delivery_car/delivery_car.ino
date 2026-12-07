@@ -3,6 +3,8 @@
 // The car does NOT decide where to go. The Raspberry Pi does that and sends
 // the car a route as a list of letters, one letter per intersection:
 //   S = go straight   L = turn left   R = turn right   X = stop here (arrived)
+// A B at the very start means: back up to the crossing you just passed first
+// (the Pi sends this when rerouting around an obstacle).
 // Small letters at the very start are turns in place before driving off:
 //   r = spin right to the next line   l = spin left to the next line
 // (the Pi knows the map, so it works out how many lines a turn will pass)
@@ -164,6 +166,18 @@ void handleMessage(String msg) {
 }
 
 void startRoute() {
+  // B at the start: the Pi is rerouting us around an obstacle. Back up to the
+  // crossing we just passed and park on it, as if we had just arrived there.
+  if (route.startsWith("B")) {
+    route.remove(0, 1);
+    backUpToCrossing();
+    if (route == "X") {                      // the stop was that crossing itself
+      route = "";
+      state = IDLE;
+      Serial.print("ARRIVED,"); Serial.println(job);
+      return;
+    }
+  }
   // Turns in place before driving off. The car is parked centered on an
   // intersection, so each spin stops on the next tape line it reaches.
   while (route.length() > 0 && (route.charAt(0) == 'r' || route.charAt(0) == 'l')) {
@@ -173,6 +187,22 @@ void startRoute() {
   state = FOLLOWING;
   offLineSince = 0;
   ignoreCrossUntil = millis() + 400;  // we may start on top of an intersection
+}
+
+// Drive straight backward until all three sensors are on black again (the
+// crossing we passed last), then roll forward like when arriving at a stop,
+// so the middle of the car sits on the crossing and spins work cleanly.
+void backUpToCrossing() {
+  unsigned long start = millis();
+  drive(-DRIVE_SPEED, -DRIVE_SPEED);
+  while (!(onBlack(LT_LEFT) && onBlack(LT_MIDDLE) && onBlack(LT_RIGHT))
+         && millis() - start < 4000) {}
+  stopMotors();
+  delay(150);
+  drive(DRIVE_SPEED, DRIVE_SPEED);
+  delay(NUDGE_MS);                           // same parking move as at a stop
+  stopMotors();
+  delay(100);
 }
 
 // =================== Line following (from Lab 5) ===================

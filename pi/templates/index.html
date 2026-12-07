@@ -221,7 +221,7 @@ async function refresh() {
   if (s.closed_roads && s.closed_roads.length) where += ` · closed roads: ${s.closed_roads.join(", ")}`;
   $("where").textContent = where;
   // Show the route letters with the part already driven greyed out.
-  const letters = s.route.replace(/[rl]/g, "");
+  const letters = s.route.replace(/[rlB]/g, "");
   $("route").innerHTML = s.route && s.state !== "IDLE"
     ? [...letters].map((c, i) => i < s.crossings ? `<span class="mut">${c}</span>` : i === s.crossings ? `<b>${c}</b>` : c).join("")
     : "";

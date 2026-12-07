@@ -218,6 +218,7 @@ async function refresh() {
   let where = (s.car === "pretend" ? "PRETEND CAR · " : "") + `At ${s.where}, facing ${s.facing}`;
   if (s.current) where = `Job #${s.current.id} to stop ${s.current.stop} · ${where}`;
   if (s.deliver_left_s !== null) where += ` · leaving in ${s.deliver_left_s}s`;
+  if (s.closed_roads && s.closed_roads.length) where += ` · closed roads: ${s.closed_roads.join(", ")}`;
   $("where").textContent = where;
   // Show the route letters with the part already driven greyed out.
   const letters = s.route.replace(/[rl]/g, "");
@@ -233,7 +234,9 @@ async function refresh() {
     `<li>#${j.id} → stop <b>${j.stop}</b>${j.priority === "HIGH" ? '<span class="tag">HIGH</span>' : ""}${j.aged ? '<span class="tag aged">waited 60s+</span>' : ""} <span class="mut">waiting ${j.waited_s}s</span></li>`).join("");
   $("queueEmpty").hidden = s.queue.length > 0;
   $("history").innerHTML = s.history.map(j =>
-    `<li>#${j.id} stop <b>${j.stop}</b> ${j.priority === "HIGH" ? "(high)" : ""} <span class="mut">done ${time(j.finished)}, took ${Math.round(j.finished - j.created)}s</span></li>`).join("") || '<li class="mut">None yet.</li>';
+    (j.failed
+      ? `<li>#${j.id} stop <b>${j.stop}</b> <span class="bad">not delivered: ${esc(j.failed)}</span> <span class="mut">${time(j.finished)}</span></li>`
+      : `<li>#${j.id} stop <b>${j.stop}</b> ${j.priority === "HIGH" ? "(high)" : ""} <span class="mut">done ${time(j.finished)}, took ${Math.round(j.finished - j.created)}s</span></li>`)).join("") || '<li class="mut">None yet.</li>';
   $("log").innerHTML = s.log.map(l => `<div><span class="mut">${time(l.t)}</span> ${esc(l.text)}</div>`).join("");
 }
 refresh();

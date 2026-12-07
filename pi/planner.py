@@ -154,6 +154,36 @@ def plan_route(start, facing, goal, blocked=()):
     return (letters, path, headings[-1])
 
 
+def plan_from_crossing(node, arriving_heading, goal, blocked=()):
+    """Route for a car that is driving INTO `node` (facing arriving_heading),
+    used when replanning around a blocked road. Unlike plan_route, the first
+    letter is the decision at `node` itself.
+
+    Returns (letters, nodes, final_heading), where nodes are the crossings in
+    the order the car reaches them (node first), or None if there's no way.
+    """
+    path = shortest_path(node, goal, blocked)
+    if path is None:
+        return None
+    if len(path) == 1:
+        return ("X", path, arriving_heading)         # the goal is the next crossing
+    headings = [heading_between(path[i], path[i + 1]) for i in range(len(path) - 1)]
+    if (HEADINGS.index(headings[0]) - HEADINGS.index(arriving_heading)) % 4 == 2:
+        return None                                   # would mean driving back the way it came
+    letters = turn_letter(arriving_heading, headings[0])
+    for i in range(1, len(headings)):
+        letters += turn_letter(headings[i - 1], headings[i])
+    return (letters + "X", path, headings[-1])
+
+
+def node_name(node):
+    """'B' for a stop, otherwise the crossing's (column, row), for the log and page."""
+    for name, n in STOPS.items():
+        if n == node:
+            return name
+    return f"({node[0]},{node[1]})"
+
+
 def route_length(start, goal, blocked=()):
     """How many roads the trip takes (used by the scheduler to pick the closer job)."""
     path = shortest_path(start, goal, blocked)

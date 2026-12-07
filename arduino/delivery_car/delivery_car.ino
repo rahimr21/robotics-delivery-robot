@@ -3,8 +3,6 @@
 // The car does NOT decide where to go. The Raspberry Pi does that and sends
 // the car a route as a list of letters, one letter per intersection:
 //   S = go straight   L = turn left   R = turn right   X = stop here (arrived)
-// A B at the very start means: back up to the crossing you just passed first
-// (the Pi sends this when rerouting around an obstacle).
 // Small letters at the very start are turns in place before driving off:
 //   r = spin right to the next line   l = spin left to the next line
 // (the Pi knows the map, so it works out how many lines a turn will pass)
@@ -59,7 +57,6 @@
                                // wheels are on the crossing before turning
 #define CLEAR_CROSS_MS 200     // after "S", drive this long to get off the crossing
 #define TURN_TIMEOUT_MS 4000   // give up on a turn if no line is found by then
-#define BACKUP_MAX_MS 2500     // backing up to a crossing: give up (LOST) after this long
 #define LOST_MS 600            // all sensors off the line this long = start searching
 #define SEARCH_MS 600          // when searching, sweep this long toward the last side seen
 #define STOP_CM 15             // obstacle closer than this = stop (Lab 5)
@@ -167,23 +164,6 @@ void handleMessage(String msg) {
 }
 
 void startRoute() {
-  // B at the start: the Pi is rerouting us around an obstacle. Back up to the
-  // crossing we just passed and park on it, as if we had just arrived there.
-  if (route.startsWith("B")) {
-    route.remove(0, 1);
-    if (!backUpToCrossing()) {
-      route = "";
-      state = IDLE;
-      Serial.print("LOST,"); Serial.println(job);
-      return;
-    }
-    if (route == "X") {                      // the stop was that crossing itself
-      route = "";
-      state = IDLE;
-      Serial.print("ARRIVED,"); Serial.println(job);
-      return;
-    }
-  }
   // Turns in place before driving off. The car is parked centered on an
   // intersection, so each spin stops on the next tape line it reaches.
   while (route.length() > 0 && (route.charAt(0) == 'r' || route.charAt(0) == 'l')) {
@@ -193,31 +173,6 @@ void startRoute() {
   state = FOLLOWING;
   offLineSince = 0;
   ignoreCrossUntil = millis() + 400;  // we may start on top of an intersection
-}
-
-// Drive straight backward until all three sensors are on black again (the
-// crossing we passed last), then roll forward like when arriving at a stop,
-// so the middle of the car sits on the crossing and spins work cleanly.
-// Returns false if it didn't find the crossing within BACKUP_MAX_MS: then we
-// stop and report LOST rather than end up at the wrong crossing.
-bool backUpToCrossing() {
-  unsigned long start = millis();
-  drive(-DRIVE_SPEED, -DRIVE_SPEED);
-  // Reversing doesn't follow the line, so the car may drift a little: count it
-  // as the crossing as soon as BOTH side sensors see black (the crossing's bar).
-  while (!(onBlack(LT_LEFT) && onBlack(LT_RIGHT))) {
-    if (millis() - start > BACKUP_MAX_MS) {
-      stopMotors();
-      return false;
-    }
-  }
-  stopMotors();
-  delay(150);
-  drive(DRIVE_SPEED, DRIVE_SPEED);
-  delay(NUDGE_MS);                           // same parking move as at a stop
-  stopMotors();
-  delay(100);
-  return true;
 }
 
 // =================== Line following (from Lab 5) ===================

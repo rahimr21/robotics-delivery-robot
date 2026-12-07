@@ -28,8 +28,6 @@ each crossing, and reports back.
   15 cm: stop and send BLOCKED. Clear for a second: send CLEAR and go on.
 - `searchForLine`: lost the tape? Turn toward where it was last seen, then the
   other way. Only if that fails, send LOST.
-- `backUpToCrossing`: when the Pi reroutes, the car drives backward until it's
-  on the crossing it just passed, then parks on it.
 - `handleMessage`: reads one line from the Pi (GO, STOP, SENS, MOVE, PING) and
   acts on it.
 
@@ -40,7 +38,7 @@ each crossing, and reports back.
 - `ROADS`: every road you can drive. The one-way road into C only goes one way.
 - `shortest_path`: breadth-first search. It checks every crossing 1 road away,
   then 2 roads away, and so on, so the first time it reaches the goal is the
-  shortest way. It skips closed roads.
+  shortest way.
 - `plan_route`: turns the path into letters. Same direction as before: S.
   Quarter turn clockwise: R. The other way: L.
 
@@ -54,10 +52,8 @@ each crossing, and reports back.
   DELIVERING (or IDLE back home), BLOCKED, CLEAR, LOST.
 - `finish_delivery`: after "Received" or 10 s, go straight to the next job if
   there is one, otherwise drive home.
-- `replan`: blocked for 5 s? Close that road for a minute, back up, and plan a
-  new route around it. No way around: mark the job not delivered and go home.
 - `tick`: runs 5 times a second: resend GO if the car didn't ACK in 2 s, end a
-  delivery after 10 s, start the next job, reroute if blocked too long.
+  delivery after 10 s, start the next job when the car is free.
 
 ## Pi: the small files
 
@@ -77,7 +73,7 @@ each crossing, and reports back.
 3. How does the car know where it is? It doesn't. The Pi knows where it
    started and which route it sent, and counts the CROSS messages.
 4. How do you find the route? Breadth-first search on the grid, skipping the
-   wrong way of the one-way road and any closed road.
+   wrong way of the one-way road.
 5. How do you pick the next job? Priority, then distance, then age, with aging.
 6. What are the states? IDLE, MOVING, DELIVERING, RETURNING, plus BLOCKED and
    LOST.
@@ -85,7 +81,8 @@ each crossing, and reports back.
    every crossing is a full plus sign.
 8. How does it turn? It spins until the sensors find the new line, not for a
    set time.
-9. What if something is in the way? It stops. If it's still there after 5 s,
-   it backs up and takes another route, or goes home if there isn't one.
+9. What if something is in the way? It stops and the page shows BLOCKED. When
+   the path has been clear for a second, it keeps going. (Taking another route
+   around it is one of our "possible improvements".)
 10. What if a message gets lost? No ACK in 2 s: the Pi sends GO again, up to 3
     times.

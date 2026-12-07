@@ -154,14 +154,6 @@ def plan_route(start, facing, goal, blocked=()):
     return (letters, path, headings[-1])
 
 
-def node_name(node):
-    """'B' for a stop, otherwise the crossing's (column, row), for the log and page."""
-    for name, n in STOPS.items():
-        if n == node:
-            return name
-    return f"({node[0]},{node[1]})"
-
-
 def route_length(start, goal, blocked=()):
     """How many roads the trip takes (used by the scheduler to pick the closer job)."""
     path = shortest_path(start, goal, blocked)

@@ -43,7 +43,7 @@ class FakeCar:
         self.on_message(f"ACK,{job}")
         crossings = 0
         for letter in route:
-            if letter in "rlB":
+            if letter in "rl":
                 time.sleep(0.5)            # spinning in place
                 continue
             time.sleep(self.SECONDS_PER_CROSSING)

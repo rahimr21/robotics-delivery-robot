@@ -19,12 +19,6 @@ How the next job is picked:
 After a delivery, if more jobs are waiting the car goes straight to the next
 stop instead of driving home first (fewer trips). It only returns HOME when
 the queue is empty.
-
-Replanning around obstacles: if the car stays BLOCKED for 5 seconds, the road
-it's on is marked closed (for 60 seconds), the car backs up to the crossing it
-just passed, and takes the shortest route from there that avoids the closed
-road. If there's no other way to the stop, that delivery fails and the
-car goes home instead.
 """
 
 import threading
@@ -36,8 +30,6 @@ DELIVER_WAIT_S = 10      # how long the car waits at a stop for "Received"
 AGING_S = 60             # NORMAL jobs waiting this long count as HIGH
 ACK_TIMEOUT_S = 2        # resend GO if the car doesn't ACK within this time
 MAX_RESENDS = 3
-REPLAN_S = 5             # blocked this long: close that road and find another way
-CLOSED_ROAD_S = 60       # how long a blocked road stays closed
 
 
 class Job:
@@ -49,7 +41,6 @@ class Job:
         self.started = None
         self.arrived = None
         self.finished = None
-        self.failed = None                # reason, if it couldn't be delivered
 
     def effective_priority(self, now):
         """HIGH, or NORMAL that has waited too long (aging) -> also HIGH."""
@@ -64,7 +55,7 @@ class Job:
             "aged": self.priority == "NORMAL" and self.effective_priority(now) == "HIGH",
             "waited_s": round((self.started or now) - self.created),
             "created": self.created, "started": self.started,
-            "arrived": self.arrived, "finished": self.finished, "failed": self.failed,
+            "arrived": self.arrived, "finished": self.finished,
         }
 
 
@@ -83,12 +74,8 @@ class Scheduler:
         self.node = planner.STOPS["HOME"]  # where the car is (it starts at HOME)
         self.facing = "N"                  # and which way it faces
         self.current = None                # the job being driven / delivered
-        self.trip = None                   # (letters, crossings it will reach in order, final heading)
-        self.trip_from = None              # the crossing the car set off from on this trip
+        self.trip = None                   # (letters, path, final_heading) of the trip in progress
         self.crossings = 0
-        self.blocked_since = None
-        self.replanned = False             # already rerouted during this block
-        self.closed_roads = {}             # (node, node) -> time it opens again
         self.deliver_started = None
         self.sent_at = None                # when we last sent GO (for the ACK timeout)
         self.acked = True
@@ -148,7 +135,6 @@ class Scheduler:
             self.trip = None
             self.node, self.facing = planner.STOPS["HOME"], "N"
             self.state = "IDLE"
-            self.closed_roads.clear()
             self.car.send("STOP")
             self.note("car reset to HOME")
 
@@ -178,8 +164,6 @@ class Scheduler:
                 if self.state != "BLOCKED":
                     self.state_before_block = self.state
                     self.state = "BLOCKED"
-                    self.blocked_since = time.time()
-                    self.replanned = False
                     self.say("Obstacle ahead. Waiting.")
             elif kind == "CLEAR":
                 if self.state == "BLOCKED":
@@ -217,10 +201,6 @@ class Scheduler:
                     self.state = "LOST"
                     self.note("car is not answering")
 
-            if (self.state == "BLOCKED" and not self.replanned
-                    and now - self.blocked_since > REPLAN_S):
-                self.replan()
-
             if self.state == "DELIVERING" and now - self.deliver_started > DELIVER_WAIT_S:
                 self.finish_delivery("timed out")
 
@@ -235,7 +215,7 @@ class Scheduler:
 
         def sort_key(job):
             rank = 0 if job.effective_priority(now) == "HIGH" else 1
-            distance = planner.route_length(self.node, planner.STOPS[job.stop], self.closed())
+            distance = planner.route_length(self.node, planner.STOPS[job.stop])
             return (rank, distance, job.created)
 
         return min(self.queue, key=sort_key)
@@ -245,89 +225,16 @@ class Scheduler:
         self.queue.remove(job)
         self.current = job
         job.started = time.time()
+        self.drive_to(planner.STOPS[job.stop])
         self.state = "MOVING"
-        if not self.drive_to(planner.STOPS[job.stop]):
-            self.fail_job(f"no open road to stop {job.stop}")
-            return
         self.note(f"job #{job.id}: driving to {job.stop} ({self.trip[0]})")
         self.say(f"Delivering to stop {job.stop}")
 
-    def closed(self):
-        """Roads closed by obstacles right now (they open again after CLOSED_ROAD_S)."""
-        now = time.time()
-        for road in [r for r, until in self.closed_roads.items() if until < now]:
-            del self.closed_roads[road]
-            self.note(f"road {planner.node_name(road[0])}-{planner.node_name(road[1])} open again")
-        return set(self.closed_roads)
-
     def drive_to(self, goal):
-        """Plan from where the car is parked and send it. False if there's no open road."""
-        plan = planner.plan_route(self.node, self.facing, goal, self.closed())
-        if plan is None:
-            return False
-        letters, path, heading = plan
-        self.trip_from = path[0]
-        self.trip = (letters, path[1:] or path, heading)
+        self.trip = planner.plan_route(self.node, self.facing, goal)
         self.crossings = 0
         self.resends = 0
-        if len(path) == 1:
-            self.arrived()                 # already there, nothing to drive
-        else:
-            self.send_go()
-        return True
-
-    def replan(self):
-        """Blocked for REPLAN_S: close this road, back up to the crossing the car
-        just passed, and take another way from there."""
-        self.replanned = True
-        reached = self.trip[1]
-        if self.crossings >= len(reached):
-            return                         # already at the end of the trip
-        behind = self.trip_from if self.crossings == 0 else reached[self.crossings - 1]
-        ahead = reached[self.crossings]
-        self.closed_roads[(behind, ahead)] = time.time() + CLOSED_ROAD_S
-        road = f"{planner.node_name(behind)}-{planner.node_name(ahead)}"
-        facing = planner.heading_between(behind, ahead)  # still facing the obstacle
-
-        # After backing up, the car is parked on `behind`, facing the blocked
-        # road: exactly like a normal start, so plan_route works as usual.
-        delivering = self.state_before_block == "MOVING" and self.current is not None
-        goal = planner.STOPS[self.current.stop] if delivering else planner.STOPS["HOME"]
-        plan = planner.plan_route(behind, facing, goal, self.closed())
-        if plan is None and delivering:
-            stop = self.current.stop
-            self.fail_job(f"road {road} blocked, no other way to stop {stop}", start_next=False)
-            self.say(f"No other way to stop {stop}. Going home.")
-            self.state_before_block = "RETURNING"
-            plan = planner.plan_route(behind, facing, planner.STOPS["HOME"], self.closed())
-        if plan is None:
-            self.note(f"road {road} blocked and no way around it: waiting for it to clear")
-            return
-        letters, path, heading = plan
-        # B = back up to the crossing first. If the goal is that crossing, just stop there.
-        self.trip = ("B" + (letters or "X"), path[1:] or path, heading)
-        self.trip_from = behind
-        self.crossings = 0
-        self.resends = 0
-        self.state = self.state_before_block
-        self.note(f"road {road} blocked: backing up to {planner.node_name(behind)}, new route {self.trip[0]}")
-        if delivering:
-            self.say("Road blocked. Taking another way.")
         self.send_go()
-
-    def fail_job(self, reason, start_next=True):
-        job = self.current
-        job.finished = time.time()
-        job.failed = reason
-        self.history.insert(0, job)
-        self.note(f"job #{job.id} not delivered: {reason}")
-        self.current = None
-        if start_next:
-            self.state = "IDLE"            # tick() starts the next job...
-            if not self.queue and self.node != planner.STOPS["HOME"]:
-                self.state = "RETURNING"   # ...or, with nothing waiting, go home
-                if not self.drive_to(planner.STOPS["HOME"]):
-                    self.state = "IDLE"
 
     def send_go(self):
         job_id = self.current.id if self.current else 0
@@ -356,10 +263,8 @@ class Scheduler:
         if self.queue:
             self.start_next_job()          # go straight to the next stop
         else:
+            self.drive_to(planner.STOPS["HOME"])
             self.state = "RETURNING"
-            if not self.drive_to(planner.STOPS["HOME"]):
-                self.state = "IDLE"
-                self.note("no open road home: waiting here")
 
     def say(self, text):
         """Announce something: out loud on the Pi (if a speaker is plugged in), and the
@@ -394,7 +299,6 @@ class Scheduler:
                 "facing": self.facing,
                 "current": self.current.to_dict(now) if self.current else None,
                 "route": self.trip[0] if self.trip else "",
-                "closed_roads": [f"{planner.node_name(a)}-{planner.node_name(b)}" for a, b in self.closed()],
                 "crossings": self.crossings,
                 "deliver_left_s": max(0, round(DELIVER_WAIT_S - (now - self.deliver_started)))
                 if self.state == "DELIVERING" else None,

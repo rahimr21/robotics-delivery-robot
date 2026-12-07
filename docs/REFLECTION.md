@@ -2,8 +2,8 @@
 
 CSCI 3347 Robotics, Final Project, Group 3
 
-Draft. Lines marked FILL IN need what actually happened during testing and
-the demo. Change anything so it sounds like us.
+Draft. The one line marked FILL IN is for the demo on Dec 10. Change
+anything so it sounds like us.
 
 ## Challenges
 
@@ -30,7 +30,24 @@ the demo. Change anything so it sounds like us.
   because the motors need a real push to start moving. We changed it to keep
   spinning smoothly until the middle sensor is on the line, brake, and only
   nudge back with stronger pulses if it slid past.
-- FILL IN: anything else that broke during practice runs.
+- Corners again: coming into A from the right, the car drove straight past
+  it, because A was missing its short stub on the top side. Every crossing
+  needs tape on all four sides.
+- The ultrasonic sensor stops the car for anything within 15 cm: a wall past
+  the edge of the track, a bag, or our own feet. We kept the area around the
+  track clear.
+- Dead car batteries: the car stopped moving completely while the Arduino
+  still answered over USB. Weak batteries also made turns less reliable.
+- Starting direction: after the Pi restarts, it assumes the car is at HOME
+  facing up. Once the car was really facing down, so every turn went the wrong
+  way. Now we always put the car at HOME facing up and press "Car is back at
+  HOME" after a restart, and we check that only the middle sensor is on the
+  tape before starting.
+- We built rerouting (if blocked for 5 seconds, back up and take another
+  road), but backing up without following the line wasn't reliable on our
+  track: once it reversed past the crossing and the Pi lost track of where it
+  was. It wasn't required for Option 2, so we took it out and kept the simple
+  behavior: stop, wait, continue when clear.
 
 ## Lessons learned
 
@@ -49,11 +66,16 @@ the demo. Change anything so it sounds like us.
 ## Potential improvements
 
 - Replan around obstacles: if the car stays BLOCKED, mark that road as closed
-  and send a new route the other way, instead of waiting.
+  and send a new route the other way, instead of waiting (see challenges: we
+  tried it).
 - Wheel encoders or a gyro for more accurate turns.
 - Let the car carry several deliveries in one trip and plan the best order.
 - A physical button at each stop for "Received".
 - Use more than one robot, with the Pi coordinating them.
+- Make backing up follow the line (for example with sensors at the back) so
+  rerouting is reliable.
+- Let the car check its own position, for example a colored marker at each
+  stop, so a wrong starting direction can't confuse it.
 - FILL IN: anything from the demo.
 
 ## Resources used

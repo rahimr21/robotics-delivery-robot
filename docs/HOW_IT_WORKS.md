@@ -59,17 +59,32 @@ straight past the first crossing, right at A, straight, stop at B.
   we're on an intersection, so do the next route letter (atIntersection()).
 - atIntersection() reports CROSS, takes the next letter, and goes straight,
   turns, or stops (X, then ARRIVED).
-- spinUntilLine() turns in place: first until the middle sensor leaves the
-  tape it's on, then until it finds the next tape line. That makes a clean
-  90 degree turn at a crossing without needing exact timing.
+- spinUntilLine() turns in place in 4 steps, using the sensors instead of a
+  timer (so it still works as the batteries drain):
+  1. Spin for a moment, then until all three sensors are off the line it was
+     on. Otherwise the old line could pass under the middle sensor and look
+     like the new one.
+  2. Keep spinning until the leading side sensor (the right one when turning
+     right) touches the new line. That's the early warning.
+  3. Keep spinning until the middle sensor is on the line, then brake (a very
+     short push the other way so it doesn't coast past).
+  4. If the middle sensor still isn't on the line, look at the side sensors.
+     Line under the leading one: it stopped short, so nudge forward. Line under
+     the trailing one: it slid past, so nudge back. The nudges are short,
+     strong motor pulses that stop the moment the middle sensor lands on it.
+  This took several tries on the real track. The first version overshot, the
+  second jittered because short pulses don't move the motors, the third
+  sometimes stopped on the line it started on.
 - Before turning, the car rolls forward a little (NUDGE_MS) so its wheels sit
   on the crossing. Then it spins around the crossing's center.
 - checkObstacle() uses the ultrasonic sensor 10 times a second (Lab 5 math:
   time x 0.034 / 2 = cm). Under 15 cm: stop and send BLOCKED. It only goes
   again after the path is clear (over 20 cm) for a full second, so it doesn't
   jitter.
-- If no sensor sees tape for 0.6 s, the car stops and sends LOST instead of
-  driving off somewhere.
+- If no sensor sees tape for 0.6 s, the car searches before giving up
+  (searchForLine): it turns toward the side it last saw the tape on, then
+  sweeps the other way, and keeps following if it finds it. Only if the line
+  isn't close does it stop and send LOST.
 - leftsideMove / rightsideMove are from Lab 6: positive speed is forward,
   negative is backward. The right side's wires are flipped, so its HIGH/LOW
   are the other way round.

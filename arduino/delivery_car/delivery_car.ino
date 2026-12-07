@@ -48,9 +48,10 @@
 #define DRIVE_SPEED 150        // straight driving (Lab 5)
 #define STEER_SPEED 180        // small corrections while following (Lab 5 turns)
 #define SPIN_SPEED 180         // turning at an intersection (fast part)
-#define BRAKE_MS 40            // short push the other way to stop the spin quickly
-#define CREEP_SPEED 230        // correcting after a turn: short strong nudges...
-#define CREEP_ON_MS 60         // ...motors on this long (shorter pulses don't move the car)...
+#define MIN_SPIN_MS 200        // always turn at least this long before looking for the new line
+#define BRAKE_MS 25            // short push the other way to stop the spin quickly
+#define CREEP_SPEED 255        // correcting after a turn: short strong nudges...
+#define CREEP_ON_MS 70         // ...motors on this long (shorter pulses don't move the car)...
 #define CREEP_OFF_MS 40        // ...then off this long, then check the sensor again
 #define NUDGE_MS 250           // drive forward this long at an intersection so the
                                // wheels are on the crossing before turning
@@ -273,12 +274,15 @@ void atIntersection() {
 
 // Turning in place, so it ends with the middle sensor on the new line
 // instead of sliding past it or stopping short:
-//   1. spin until the middle sensor leaves the line we're on
+//   1. spin for a moment, then until ALL three sensors are off the line we
+//      were on (otherwise the old line can look like the new one)
 //   2. keep spinning until the LEADING side sensor (the right one when
 //      spinning right) touches the next line: the early warning
 //   3. keep spinning smoothly (the car is already moving) until the MIDDLE
 //      sensor is on the line, then brake
-//   4. if it still slid past, nudge back until the middle sensor is on it
+//   4. if the middle sensor isn't on the line, look at the side sensors:
+//      line under the leading one = stopped short, nudge forward;
+//      line under the trailing one = slid past, nudge back
 // direction: 1 = right (clockwise), -1 = left.
 // At a crossing the next line is the side road (a 90 degree turn). With no
 // road in between, the same steps turn the car all the way around.
@@ -287,8 +291,10 @@ void spinUntilLine(int direction) {
   unsigned long start = millis();
 
   drive(direction * SPIN_SPEED, -direction * SPIN_SPEED);
-  while (onBlack(LT_MIDDLE) && millis() - start < TURN_TIMEOUT_MS) {}       // step 1
-  delay(150);                                                                // clear the tape edge
+  delay(MIN_SPIN_MS);                                                        // step 1: turn a bit first,
+  while ((onBlack(LT_LEFT) || onBlack(LT_MIDDLE) || onBlack(LT_RIGHT))      // then until ALL sensors are
+         && millis() - start < TURN_TIMEOUT_MS) {}                           // off the old line, so it
+  delay(60);                                                                 // can't be mistaken for the new one
   while (!onBlack(leading) && !onBlack(LT_MIDDLE)
          && millis() - start < TURN_TIMEOUT_MS) {}                           // step 2
   unsigned long seen = millis();
@@ -297,7 +303,14 @@ void spinUntilLine(int direction) {
   delay(80);                                                                 // let it settle
 
   if (!onBlack(LT_MIDDLE)) {                                                 // step 4
-    if (!creepUntilMiddle(-direction, 1500)) creepUntilMiddle(direction, 1500);
+    int trailing = direction > 0 ? LT_LEFT : LT_RIGHT;
+    if (onBlack(leading)) {
+      creepUntilMiddle(direction, 2500);       // stopped short: the line is still ahead
+    } else if (onBlack(trailing)) {
+      creepUntilMiddle(-direction, 2500);      // slid past: the line is behind
+    } else if (!creepUntilMiddle(-direction, 1200)) {
+      creepUntilMiddle(direction, 2400);       // can't see it: try back, then forward
+    }
   }
   stopMotors();
   delay(100);
@@ -319,7 +332,10 @@ bool creepUntilMiddle(int direction, unsigned long timeoutMs) {
   while (millis() - start < timeoutMs) {
     if (onBlack(LT_MIDDLE)) return true;
     drive(direction * CREEP_SPEED, -direction * CREEP_SPEED);
-    delay(CREEP_ON_MS);
+    unsigned long pulse = millis();
+    while (millis() - pulse < CREEP_ON_MS) {   // stop the moment the middle lands on the tape
+      if (onBlack(LT_MIDDLE)) { stopMotors(); return true; }
+    }
     stopMotors();
     delay(CREEP_OFF_MS);
   }

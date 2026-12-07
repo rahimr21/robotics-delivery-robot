@@ -59,6 +59,7 @@
                                // wheels are on the crossing before turning
 #define CLEAR_CROSS_MS 200     // after "S", drive this long to get off the crossing
 #define TURN_TIMEOUT_MS 4000   // give up on a turn if no line is found by then
+#define BACKUP_MAX_MS 2500     // backing up to a crossing: give up (LOST) after this long
 #define LOST_MS 600            // all sensors off the line this long = start searching
 #define SEARCH_MS 600          // when searching, sweep this long toward the last side seen
 #define STOP_CM 15             // obstacle closer than this = stop (Lab 5)
@@ -170,7 +171,12 @@ void startRoute() {
   // crossing we just passed and park on it, as if we had just arrived there.
   if (route.startsWith("B")) {
     route.remove(0, 1);
-    backUpToCrossing();
+    if (!backUpToCrossing()) {
+      route = "";
+      state = IDLE;
+      Serial.print("LOST,"); Serial.println(job);
+      return;
+    }
     if (route == "X") {                      // the stop was that crossing itself
       route = "";
       state = IDLE;
@@ -192,17 +198,26 @@ void startRoute() {
 // Drive straight backward until all three sensors are on black again (the
 // crossing we passed last), then roll forward like when arriving at a stop,
 // so the middle of the car sits on the crossing and spins work cleanly.
-void backUpToCrossing() {
+// Returns false if it didn't find the crossing within BACKUP_MAX_MS: then we
+// stop and report LOST rather than end up at the wrong crossing.
+bool backUpToCrossing() {
   unsigned long start = millis();
   drive(-DRIVE_SPEED, -DRIVE_SPEED);
-  while (!(onBlack(LT_LEFT) && onBlack(LT_MIDDLE) && onBlack(LT_RIGHT))
-         && millis() - start < 4000) {}
+  // Reversing doesn't follow the line, so the car may drift a little: count it
+  // as the crossing as soon as BOTH side sensors see black (the crossing's bar).
+  while (!(onBlack(LT_LEFT) && onBlack(LT_RIGHT))) {
+    if (millis() - start > BACKUP_MAX_MS) {
+      stopMotors();
+      return false;
+    }
+  }
   stopMotors();
   delay(150);
   drive(DRIVE_SPEED, DRIVE_SPEED);
   delay(NUDGE_MS);                           // same parking move as at a stop
   stopMotors();
   delay(100);
+  return true;
 }
 
 // =================== Line following (from Lab 5) ===================

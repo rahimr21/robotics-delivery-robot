@@ -36,6 +36,8 @@ Python is easier for that.
 | car | BLOCKED / CLEAR | obstacle in front / it's gone |
 | car | LOST,7 | lost the tape, stopped |
 | Pi | STOP | emergency stop |
+| Pi | SENS / car: SENS,1,0,1,32,0 | "send your sensors": left, middle, right raw readings, distance in cm, and what black tape reads as. The Pi asks twice a second for the web page |
+| Pi | MOVE,F,400 / car: MOVED | test drive: forward (F), back (B), spin left (L) or right (R) for 400 ms. Only allowed when the car isn't on a job |
 
 If the car doesn't send ACK within 2 seconds, the Pi sends GO again (up to 3
 times). The Pi logs every message with the time. That log is our completion

@@ -52,12 +52,34 @@ HOME ---- + -----> C     (one-way: you can only drive into C on the bottom road)
 
 A box on the track tests obstacle stopping.
 
+The page also has a Test drive pad (arrow keys work too) for short moves when
+the robot is IDLE or LOST, Live robot readings (the 3 line sensors, the
+distance ahead, and when the car last answered), and Pi and connection stats
+(car link, the Pi's Wi-Fi and signal, address, CPU temperature, uptime).
+
 ## Changing the car (Arduino) code
 
-Open [arduino/delivery_car/delivery_car.ino](arduino/delivery_car/delivery_car.ino)
-in the Arduino IDE, board "Arduino Uno". Move the USB cable from the Pi to the
-laptop, upload, then move it back to the Pi. Unplug the Bluetooth module first
-(it uses the same pins as USB).
+Edit [arduino/delivery_car/delivery_car.ino](arduino/delivery_car/delivery_car.ino),
+then from this folder, on a laptop on the same hotspot as the Pi:
+
+```bash
+./flash_car.sh
+```
+
+It compiles on the laptop, sends the program to the Pi over Wi-Fi, and the Pi
+uploads it into the Arduino through the USB cable that's already plugged in.
+No cable swapping. (Or upload the usual way: Arduino IDE, board "Arduino Uno",
+cable from the car to your laptop.) The Bluetooth module stays unplugged: it
+uses the same pins as USB.
+
+## Power
+
+The Pi needs 5 V and at least 2.5 A: the official Raspberry Pi charger, a
+wall charger rated 2.4 A or more with a short cable, or the 2.4 A port of a
+power bank. Too little power makes Wi-Fi drop and corrupts SD cards. To
+check, run `vcgencmd get_throttled` on the Pi: 0x0 is healthy, an odd number
+at the end means under-voltage right now. Keep the car's battery switch on so
+the Arduino doesn't draw its power from the Pi.
 
 The numbers to tune on the real track are at the top of that file: speeds,
 NUDGE_MS (how far the car rolls onto a crossing before turning), STOP_CM (how
@@ -107,3 +129,4 @@ WPA2 security on Android.
 | pi/delivery.service | Makes the app start when the Pi turns on |
 | pi/add_wifi.sh | Adds a hotspot to the Pi |
 | setup_pi.sh | Sets up or updates the Pi in one command |
+| flash_car.sh | Uploads the car program to the Arduino through the Pi, over Wi-Fi |

@@ -11,7 +11,8 @@ User=rahim
 WorkingDirectory=/home/rahim/delivery
 ExecStart=/usr/bin/python3 -u app.py
 Restart=always
-RestartSec=3
+RestartSec=8
+# (8 seconds leaves time for flash_car.sh to upload to the Arduino while the app is paused)
 
 [Install]
 WantedBy=multi-user.target

@@ -63,7 +63,7 @@ class Scheduler:
     def __init__(self, car, speak):
         self.car = car                    # CarLink or FakeCar: has .send(line)
         self.speak = speak                # function that says a sentence out loud
-        self.lock = threading.Lock()      # web page and car messages arrive on different threads
+        self.lock = threading.RLock()     # web page and car messages arrive on different threads
         self.queue = []                   # waiting jobs
         self.history = []                 # finished jobs, newest first
         self.log = []                     # every message, for completion tracking
@@ -80,8 +80,25 @@ class Scheduler:
         self.sent_at = None                # when we last sent GO (for the ACK timeout)
         self.acked = True
         self.resends = 0
+        self.sensors = None                # latest live readings from the car (SENS)
+        self.last_heard = None             # when the car last sent anything
+        self.last_sens_ask = 0
 
     # ---------------- called by the web page ----------------
+
+    def manual_move(self, direction):
+        """Test buttons on the page: nudge the car a little. Only when it's not on a job."""
+        with self.lock:
+            if self.state not in ("IDLE", "LOST"):
+                raise ValueError(f"the robot is busy ({self.state})")
+            if direction == "S":
+                self.car.send("STOP")
+            elif direction in ("F", "B", "L", "R"):
+                self.car.send(f"MOVE,{direction},400")
+            else:
+                raise ValueError(f"unknown direction {direction}")
+            names = {"F": "forward", "B": "backward", "L": "spin left", "R": "spin right", "S": "stop"}
+            self.note(f"manual test: {names[direction]}")
 
     def add_request(self, stop, priority):
         if stop not in planner.STOPS or stop == "HOME":
@@ -122,8 +139,18 @@ class Scheduler:
 
     def on_car_message(self, line):
         with self.lock:
-            self.note(f"car: {line}")
+            self.last_heard = time.time()
             parts = line.split(",")
+            if parts[0] == "SENS" and len(parts) >= 6:
+                # SENS,<L>,<M>,<R>,<cm>,<black>: raw sensor values and what black reads as
+                left, middle, right, cm, black = (int(p) for p in parts[1:6])
+                self.sensors = {"raw": [left, middle, right], "cm": cm, "black": black,
+                                "on_tape": [v == black for v in (left, middle, right)],
+                                "at": time.time()}
+                return                     # 2 per second: too many for the log
+            if parts[0] == "MOVED":
+                return
+            self.note(f"car: {line}")
             kind = parts[0]
             if kind == "ACK":
                 self.acked = True
@@ -150,6 +177,10 @@ class Scheduler:
     def tick(self):
         with self.lock:
             now = time.time()
+            # Ask the car for live sensor readings twice a second (for the web page).
+            if now - self.last_sens_ask >= 0.5:
+                self.last_sens_ask = now
+                self.car.send("SENS")
             # Resend GO if the car never said ACK.
             if not self.acked and now - self.sent_at > ACK_TIMEOUT_S:
                 if self.resends < MAX_RESENDS:
@@ -242,6 +273,9 @@ class Scheduler:
             here = [name for name, n in planner.STOPS.items() if n == self.node]
             return {
                 "car": getattr(self, "car_kind", "real"),
+                "car_port": getattr(self.car, "port", None),
+                "last_heard_s": round(now - self.last_heard, 1) if self.last_heard else None,
+                "sensors": self.sensors,
                 "state": self.state,
                 "where": here[0] if here else str(self.node),
                 "facing": self.facing,

@@ -36,6 +36,20 @@
   .route b { color:var(--blue); text-decoration:underline; }
   .log { font:13px/1.6 ui-monospace, Menlo, monospace; max-height:260px; overflow:auto; }
   .controls { display:flex; gap:8px; flex-wrap:wrap; }
+  .small { font-size:14px; }
+  .sens { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px; }
+  .eye { border:1.5px solid var(--line); border-radius:10px; padding:10px; text-align:center; background:#fff; }
+  .eye b { display:block; font-size:13px; color:var(--mut); }
+  .eye span { font-weight:800; }
+  .eye.tape { background:var(--ink); border-color:var(--ink); color:#fff; }
+  .eye.tape b { color:#c9ccd2; }
+  .pad { display:grid; grid-template-columns:repeat(3,64px); gap:8px; justify-content:start; margin:10px 0; }
+  .pad button { font-size:24px; padding:0; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px 18px; margin:0; }
+  .stats div { border-top:1px solid var(--line); padding-top:6px; }
+  .stats dt { font-size:13px; color:var(--mut); }
+  .stats dd { margin:0; font-weight:700; }
+  .good { color:var(--green); } .bad { color:var(--red); }
   @media (max-width:760px) { main { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -57,6 +71,35 @@
       <span class="route" id="route"></span>
       <button class="primary" id="receivedBtn" type="button" hidden>Received</button>
     </div>
+  </section>
+
+  <section class="card">
+    <h2>Live robot readings</h2>
+    <div class="sens">
+      <div class="eye" id="sL"><b>Left</b><span>-</span></div>
+      <div class="eye" id="sM"><b>Middle</b><span>-</span></div>
+      <div class="eye" id="sR"><b>Right</b><span>-</span></div>
+    </div>
+    <p><b>Distance ahead:</b> <span id="dist">-</span></p>
+    <p class="mut small" id="heard">Waiting for the car...</p>
+  </section>
+
+  <section class="card">
+    <h2>Test drive</h2>
+    <p class="mut small">Short moves for testing. Works when the robot is IDLE or LOST. Arrow keys work too.</p>
+    <div class="pad">
+      <span></span><button type="button" data-dir="F" aria-label="Forward">&#8593;</button><span></span>
+      <button type="button" data-dir="L" aria-label="Spin left">&#8634;</button>
+      <button type="button" data-dir="S" class="danger" aria-label="Stop">&#9632;</button>
+      <button type="button" data-dir="R" aria-label="Spin right">&#8635;</button>
+      <span></span><button type="button" data-dir="B" aria-label="Backward">&#8595;</button><span></span>
+    </div>
+    <p class="mut small" id="driveMsg"></p>
+  </section>
+
+  <section class="card wide">
+    <h2>Pi and connection</h2>
+    <dl class="stats" id="stats"></dl>
   </section>
 
   <section class="card">
@@ -108,6 +151,46 @@ $("receivedBtn").addEventListener("click", () => post("/api/received").then(refr
 $("stopBtn").addEventListener("click", () => post("/api/stop").then(refresh));
 $("resetBtn").addEventListener("click", () => post("/api/reset").then(refresh));
 
+async function drive(dir) {
+  const r = await post("/api/drive", {dir});
+  const data = await r.json();
+  $("driveMsg").textContent = r.ok ? "" : data.error;
+}
+document.querySelectorAll("button[data-dir]").forEach(b => b.addEventListener("click", () => drive(b.dataset.dir)));
+const KEYS = {ArrowUp: "F", ArrowDown: "B", ArrowLeft: "L", ArrowRight: "R", " ": "S"};
+document.addEventListener("keydown", e => {
+  if (KEYS[e.key] && !["INPUT", "BUTTON"].includes(document.activeElement.tagName)) { e.preventDefault(); drive(KEYS[e.key]); }
+});
+
+function showSensors(s) {
+  const se = s.sensors;
+  ["sL", "sM", "sR"].forEach((id, i) => {
+    $(id).classList.toggle("tape", !!(se && se.on_tape[i]));
+    $(id).querySelector("span").textContent = se ? (se.on_tape[i] ? "on tape" : "floor") + ` (${se.raw[i]})` : "-";
+  });
+  $("dist").textContent = !se ? "-" : se.cm >= 999 ? "nothing in front" : se.cm + " cm";
+  $("heard").textContent = s.last_heard_s === null ? "The car hasn't said anything yet."
+    : `Car last answered ${s.last_heard_s}s ago` + (s.last_heard_s > 3 ? " (not answering, check the USB cable)" : "")
+      + (se ? ` · black tape reads as ${se.black}` : "");
+  $("heard").className = "small " + (s.last_heard_s !== null && s.last_heard_s <= 3 ? "good" : "bad");
+}
+
+async function refreshPi(s) {
+  let p = {};
+  try { p = await (await fetch("/api/pi")).json(); } catch (e) {}
+  const rows = [
+    ["Car link", s.car === "real" ? `Real car on ${s.car_port || "USB"}` : "Pretend car (no Arduino found)", s.car === "real"],
+    ["Pi Wi-Fi", p.wifi ? `${p.wifi} · ${p.signal}% signal` : "not connected", !!p.wifi],
+    ["Pi address", (p.ip || []).join(", ") || "-"],
+    ["Pi name", p.hostname ? p.hostname + ".local" : "-"],
+    ["CPU temperature", p.cpu_c !== undefined ? p.cpu_c + " °C" : "-", p.cpu_c === undefined ? undefined : p.cpu_c < 75],
+    ["Pi on for", p.uptime_min !== undefined ? p.uptime_min + " min" : "-"],
+  ];
+  $("stats").innerHTML = rows.map(([k, v, ok]) =>
+    `<div><dt>${esc(k)}</dt><dd class="${ok === true ? "good" : ok === false ? "bad" : ""}">${esc(v)}</dd></div>`).join("");
+}
+
+let piTick = 0;
 async function refresh() {
   let s;
   try { s = await (await fetch("/api/status")).json(); } catch (e) { $("state").textContent = "NO CONNECTION"; return; }
@@ -123,6 +206,8 @@ async function refresh() {
     ? [...letters].map((c, i) => i < s.crossings ? `<span class="mut">${c}</span>` : i === s.crossings ? `<b>${c}</b>` : c).join("")
     : "";
   $("receivedBtn").hidden = s.state !== "DELIVERING";
+  showSensors(s);
+  if (piTick++ % 5 === 0) refreshPi(s);     // Pi stats every 5 seconds
 
   $("queue").innerHTML = s.queue.map(j =>
     `<li>#${j.id} → stop <b>${j.stop}</b>${j.priority === "HIGH" ? '<span class="tag">HIGH</span>' : ""}${j.aged ? '<span class="tag aged">waited 60s+</span>' : ""} <span class="mut">waiting ${j.waited_s}s</span></li>`).join("");

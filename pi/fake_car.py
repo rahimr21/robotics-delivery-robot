@@ -17,17 +17,27 @@ class FakeCar:
         self.trip = 0                      # bumps on every GO/STOP so an old trip stops
         threading.Timer(0.5, on_message, args=("READY",)).start()
 
+    def reply(self, line):
+        # Answer from another thread, like the real car does, so the scheduler
+        # never waits on itself.
+        threading.Thread(target=self.on_message, args=(line,), daemon=True).start()
+
     def send(self, line):
+        if line == "SENS":                 # pretend: all sensors on the floor, nothing in front
+            self.reply("SENS,1,1,1,999,0")
+            return
         print(f"-> fake car: {line}")
-        if line.startswith("GO,"):
+        if line.startswith("MOVE,"):
+            self.reply("MOVED")
+        elif line.startswith("GO,"):
             _, job, route = line.split(",", 2)
             self.trip += 1
             threading.Thread(target=self.drive, args=(self.trip, job, route), daemon=True).start()
         elif line == "STOP":
             self.trip += 1
-            self.on_message("STOPPED")
+            self.reply("STOPPED")
         elif line == "PING":
-            self.on_message("PONG")
+            self.reply("PONG")
 
     def drive(self, trip, job, route):
         self.on_message(f"ACK,{job}")

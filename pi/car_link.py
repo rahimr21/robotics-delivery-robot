@@ -43,11 +43,13 @@ class CarLink:
     def send(self, line):
         with self.write_lock:
             self.ser.write((line + "\n").encode())
-        print(f"-> car: {line}")
+        if line != "SENS":                 # asked twice a second, too noisy to print
+            print(f"-> car: {line}")
 
     def read_forever(self):
         while True:
             line = self.ser.readline().decode(errors="ignore").strip()
             if line:
-                print(f"<- car: {line}")
+                if not line.startswith("SENS"):
+                    print(f"<- car: {line}")
                 self.on_message(line)

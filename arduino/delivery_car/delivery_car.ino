@@ -21,6 +21,10 @@
 //                                           BLOCKED / CLEAR   (obstacle in front / gone)
 //                                           LOST,<job>        (lost the line, stopped)
 //                                           READY             (just started up)
+//               SENS                        SENS,<L>,<M>,<R>,<cm>,<black>
+//                                             (raw line sensor readings, distance, and
+//                                              what the sensors read over black tape)
+//               MOVE,<F|B|L|R>,<ms>         MOVED  (manual test drive, only when idle)
 //
 // The HC-06 Bluetooth module must be unplugged: it uses the same pins (D0/D1)
 // as the USB cable.
@@ -53,8 +57,10 @@
 #define GO_CM 20               // obstacle must be farther than this to go again
 
 // ---------------- What the car is doing ----------------
-enum State { IDLE, FOLLOWING, BLOCKED };
+enum State { IDLE, FOLLOWING, BLOCKED, MANUAL };
 State state = IDLE;
+unsigned long manualUntil = 0;   // when a manual test move ends
+int lastDistance = 999;          // last ultrasonic reading, for SENS
 
 String route = "";        // the letters still to do
 int job = 0;              // job number from the Pi, echoed back in replies
@@ -84,6 +90,9 @@ void loop() {
     if (state == FOLLOWING) followLine();
   } else if (state == BLOCKED) {
     waitForClear();
+  } else if (state == MANUAL && millis() > manualUntil) {
+    stopMotors();                     // manual test move is over
+    state = IDLE;
   }
 }
 
@@ -105,6 +114,29 @@ void handleMessage(String msg) {
   msg.trim();
   if (msg == "PING") {
     Serial.println("PONG");
+  } else if (msg == "SENS") {
+    // Live readings for the web page. While driving we reuse the last distance
+    // instead of measuring again, so the line following isn't slowed down.
+    if (state == IDLE || state == MANUAL) lastDistance = getDistanceCM();
+    Serial.print("SENS,");
+    Serial.print(digitalRead(LT_LEFT)); Serial.print(",");
+    Serial.print(digitalRead(LT_MIDDLE)); Serial.print(",");
+    Serial.print(digitalRead(LT_RIGHT)); Serial.print(",");
+    Serial.print(lastDistance); Serial.print(",");
+    Serial.println(BLACK);
+  } else if (msg.startsWith("MOVE,")) {
+    // MOVE,F,400 = drive forward for 400 ms (test buttons on the web page)
+    if (state != IDLE && state != MANUAL) { Serial.println("ERROR,busy"); return; }
+    char d = msg.charAt(5);
+    int ms = constrain(msg.substring(7).toInt(), 50, 2000);
+    if (d == 'F') drive(DRIVE_SPEED, DRIVE_SPEED);
+    else if (d == 'B') drive(-DRIVE_SPEED, -DRIVE_SPEED);
+    else if (d == 'L') drive(-SPIN_SPEED, SPIN_SPEED);
+    else if (d == 'R') drive(SPIN_SPEED, -SPIN_SPEED);
+    else { Serial.println("ERROR,bad MOVE"); return; }
+    state = MANUAL;
+    manualUntil = millis() + ms;
+    Serial.println("MOVED");
   } else if (msg == "STOP") {
     stopMotors();
     state = IDLE;
@@ -221,7 +253,8 @@ void spinUntilLine(int direction) {
 void checkObstacle() {
   if (millis() - lastSonar < 100) return;      // measure 10 times a second
   lastSonar = millis();
-  if (getDistanceCM() < STOP_CM) {
+  lastDistance = getDistanceCM();
+  if (lastDistance < STOP_CM) {
     stopMotors();
     state = BLOCKED;
     clearSince = 0;
@@ -232,7 +265,8 @@ void checkObstacle() {
 void waitForClear() {
   if (millis() - lastSonar < 100) return;
   lastSonar = millis();
-  if (getDistanceCM() > GO_CM) {
+  lastDistance = getDistanceCM();
+  if (lastDistance > GO_CM) {
     if (clearSince == 0) clearSince = millis();
     if (millis() - clearSince > 1000) {        // clear for a full second
       Serial.println("CLEAR");

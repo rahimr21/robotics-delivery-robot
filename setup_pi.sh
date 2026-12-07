@@ -24,7 +24,7 @@ cat keys/*.pub | $SSH "rahim@$HOST" 'mkdir -p ~/.ssh && touch ~/.ssh/authorized_
 echo "== installing packages and the start-on-boot service (asks for the Pi password)"
 $SSH -t "rahim@$HOST" 'sudo bash -c "
   apt-get update -qq &&
-  apt-get install -y -qq python3-flask python3-serial espeak-ng &&
+  apt-get install -y -qq python3-flask python3-serial espeak-ng avrdude &&
   cp /home/rahim/delivery/delivery.service /etc/systemd/system/delivery.service &&
   systemctl daemon-reload &&
   systemctl enable delivery &&

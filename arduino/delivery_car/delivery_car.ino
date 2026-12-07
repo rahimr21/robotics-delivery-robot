@@ -51,7 +51,7 @@
 #define MIN_SPIN_MS 200        // always turn at least this long before looking for the new line
 #define BRAKE_MS 25            // short push the other way to stop the spin quickly
 #define CREEP_SPEED 255        // correcting after a turn: short strong nudges...
-#define CREEP_ON_MS 70         // ...motors on this long (shorter pulses don't move the car)...
+#define CREEP_ON_MS 100        // ...motors on this long (shorter pulses don't move the car)...
 #define CREEP_OFF_MS 40        // ...then off this long, then check the sensor again
 #define NUDGE_MS 250           // drive forward this long at an intersection so the
                                // wheels are on the crossing before turning
@@ -302,14 +302,16 @@ void spinUntilLine(int direction) {
   brakeSpin(direction);
   delay(80);                                                                 // let it settle
 
+  // (If nudging doesn't line it up within a second, normal line following
+  // takes over and steers onto the line with steady power.)
   if (!onBlack(LT_MIDDLE)) {                                                 // step 4
     int trailing = direction > 0 ? LT_LEFT : LT_RIGHT;
     if (onBlack(leading)) {
-      creepUntilMiddle(direction, 2500);       // stopped short: the line is still ahead
+      creepUntilMiddle(direction, 1000);       // stopped short: the line is still ahead
     } else if (onBlack(trailing)) {
-      creepUntilMiddle(-direction, 2500);      // slid past: the line is behind
-    } else if (!creepUntilMiddle(-direction, 1200)) {
-      creepUntilMiddle(direction, 2400);       // can't see it: try back, then forward
+      creepUntilMiddle(-direction, 1000);      // slid past: the line is behind
+    } else if (!creepUntilMiddle(-direction, 800)) {
+      creepUntilMiddle(direction, 1200);       // can't see it: try back, then forward
     }
   }
   stopMotors();

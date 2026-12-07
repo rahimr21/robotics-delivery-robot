@@ -56,7 +56,8 @@
                                // wheels are on the crossing before turning
 #define CLEAR_CROSS_MS 200     // after "S", drive this long to get off the crossing
 #define TURN_TIMEOUT_MS 4000   // give up on a turn if no line is found by then
-#define LOST_MS 600            // all sensors off the line this long = lost
+#define LOST_MS 600            // all sensors off the line this long = start searching
+#define SEARCH_MS 600          // when searching, sweep this long toward the last side seen
 #define STOP_CM 15             // obstacle closer than this = stop (Lab 5)
 #define GO_CM 20               // obstacle must be farther than this to go again
 
@@ -71,6 +72,7 @@ int job = 0;              // job number from the Pi, echoed back in replies
 int crossings = 0;        // intersections passed on this job
 unsigned long ignoreCrossUntil = 0;  // don't count the same crossing twice
 unsigned long offLineSince = 0;      // when all sensors last went off the line
+int lastSide = 1;                    // which side the tape was last seen on (-1 left, 1 right)
 unsigned long lastSonar = 0;
 unsigned long clearSince = 0;
 String inLine = "";       // serial characters received so far
@@ -194,18 +196,52 @@ void followLine() {
     drive(DRIVE_SPEED, DRIVE_SPEED);           // line under the middle: straight
   } else if (left) {
     drive(-STEER_SPEED, STEER_SPEED);          // line drifted left: turn left (Lab 5)
+    lastSide = -1;
   } else if (right) {
     drive(STEER_SPEED, -STEER_SPEED);          // line drifted right: turn right (Lab 5)
+    lastSide = 1;
   } else {
-    // No sensor on the line. Keep going briefly (gaps, small wobbles),
-    // then stop and tell the Pi instead of wandering off.
+    // No sensor on the line. Keep going briefly (gaps, small wobbles).
+    // If it's still gone, stop and look for it before giving up.
     if (offLineSince == 0) offLineSince = millis();
     if (millis() - offLineSince > LOST_MS) {
-      stopMotors();
-      state = IDLE;
-      Serial.print("LOST,"); Serial.println(job);
+      if (searchForLine()) {
+        offLineSince = 0;                      // found it: keep following
+      } else {
+        stopMotors();
+        state = IDLE;
+        Serial.print("LOST,"); Serial.println(job);
+      }
     }
   }
+}
+
+// Lost the tape: turn in place toward the side we last saw it on, then
+// sweep the other way, stopping as soon as any sensor finds black again.
+// Only if the line isn't anywhere close do we give up and report LOST.
+bool searchForLine() {
+  stopMotors();
+  delay(100);
+  int side = lastSide;
+  if (sweepFor(side, SEARCH_MS)) return true;          // look where it went
+  if (sweepFor(-side, 2 * SEARCH_MS)) return true;     // back past the start and beyond
+  return false;
+}
+
+// Spin one way for up to ms milliseconds; stop (with a brake) as soon as any
+// line sensor is on black. Returns true if it found the tape.
+bool sweepFor(int direction, unsigned long ms) {
+  unsigned long start = millis();
+  drive(direction * SPIN_SPEED, -direction * SPIN_SPEED);
+  while (millis() - start < ms) {
+    if (onBlack(LT_LEFT) || onBlack(LT_MIDDLE) || onBlack(LT_RIGHT)) {
+      brakeSpin(direction);
+      return true;
+    }
+  }
+  stopMotors();
+  delay(80);
+  return false;
 }
 
 // What to do at an intersection: the next letter of the route.

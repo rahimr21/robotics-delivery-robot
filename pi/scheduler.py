@@ -85,6 +85,7 @@ class Scheduler:
         self.sensors = None                # latest live readings from the car (SENS)
         self.last_heard = None             # when the car last sent anything
         self.last_sens_ask = 0
+        self.sens_pending = False          # asked for SENS and still waiting for the answer
 
     # ---------------- called by the web page ----------------
 
@@ -146,6 +147,7 @@ class Scheduler:
             if parts[0] == "SENS" and len(parts) >= 6:
                 # SENS,<L>,<M>,<R>,<cm>,<black>: raw sensor values and what black reads as
                 left, middle, right, cm, black = (int(p) for p in parts[1:6])
+                self.sens_pending = False
                 self.sensors = {"raw": [left, middle, right], "cm": cm, "black": black,
                                 "on_tape": [v == black for v in (left, middle, right)],
                                 "at": time.time()}
@@ -180,8 +182,13 @@ class Scheduler:
         with self.lock:
             now = time.time()
             # Ask the car for live sensor readings twice a second (for the web page).
-            if now - self.last_sens_ask >= 0.5:
+            # Only one question at a time: while the car is busy turning it can't
+            # read messages, and piled-up questions would overflow its small
+            # serial buffer and could garble a route. Ask again after 3 s anyway.
+            waiting = self.sens_pending and now - self.last_sens_ask < 3
+            if now - self.last_sens_ask >= 0.5 and not waiting:
                 self.last_sens_ask = now
+                self.sens_pending = True
                 self.car.send("SENS")
             # Resend GO if the car never said ACK.
             if not self.acked and now - self.sent_at > ACK_TIMEOUT_S:

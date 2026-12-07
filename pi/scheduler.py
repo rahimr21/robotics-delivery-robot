@@ -80,6 +80,8 @@ class Scheduler:
         self.sent_at = None                # when we last sent GO (for the ACK timeout)
         self.acked = True
         self.resends = 0
+        self.said = []                     # (id, text) of recent announcements, for the laptop page
+        self.said_id = 0
         self.sensors = None                # latest live readings from the car (SENS)
         self.last_heard = None             # when the car last sent anything
         self.last_sens_ask = 0
@@ -160,7 +162,7 @@ class Scheduler:
                 if self.state != "BLOCKED":
                     self.state_before_block = self.state
                     self.state = "BLOCKED"
-                    self.speak("Obstacle ahead. Waiting.")
+                    self.say("Obstacle ahead. Waiting.")
             elif kind == "CLEAR":
                 if self.state == "BLOCKED":
                     self.state = self.state_before_block
@@ -168,7 +170,7 @@ class Scheduler:
                 self.arrived()
             elif kind == "LOST":
                 self.state = "LOST"
-                self.speak("I lost the line. Please put me back at home.")
+                self.say("I lost the line. Please put me back at home.")
             elif kind == "READY":
                 self.note("car restarted")
 
@@ -219,7 +221,7 @@ class Scheduler:
         self.drive_to(planner.STOPS[job.stop])
         self.state = "MOVING"
         self.note(f"job #{job.id}: driving to {job.stop} ({self.trip[0]})")
-        self.speak(f"Delivering to stop {job.stop}")
+        self.say(f"Delivering to stop {job.stop}")
 
     def drive_to(self, goal):
         self.trip = planner.plan_route(self.node, self.facing, goal)
@@ -240,10 +242,10 @@ class Scheduler:
             self.current.arrived = time.time()
             self.state = "DELIVERING"
             self.deliver_started = time.time()
-            self.speak(f"Delivery for stop {self.current.stop} has arrived")
+            self.say(f"Delivery for stop {self.current.stop} has arrived")
         else:
             self.state = "IDLE"            # back at HOME
-            self.speak("Back home")
+            self.say("Back home")
 
     def finish_delivery(self, how):
         job = self.current
@@ -256,6 +258,14 @@ class Scheduler:
         else:
             self.drive_to(planner.STOPS["HOME"])
             self.state = "RETURNING"
+
+    def say(self, text):
+        """Announce something: out loud on the Pi (if a speaker is plugged in), and the
+        laptop page reads the same sentence out loud too."""
+        self.speak(text)
+        self.said_id += 1
+        self.said.append((self.said_id, text))
+        del self.said[:-10]
 
     def note(self, text):
         self.log.insert(0, (time.time(), text))
@@ -276,6 +286,7 @@ class Scheduler:
                 "car_port": getattr(self.car, "port", None),
                 "last_heard_s": round(now - self.last_heard, 1) if self.last_heard else None,
                 "sensors": self.sensors,
+                "said": [{"id": i, "text": t} for i, t in self.said],
                 "state": self.state,
                 "where": here[0] if here else str(self.node),
                 "facing": self.facing,

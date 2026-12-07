@@ -143,7 +143,9 @@ tracking.
 - Controls: "Received", "Emergency stop", "Car is back at HOME", and test-drive
   buttons for setup.
 
-Sound (spoken announcements through the Pi's audio jack) is our bonus feature.
+Sound is our bonus feature: the announcements are spoken through the Pi's
+audio jack when a speaker is plugged in, and the web page reads the same
+announcements out loud through the laptop's speakers (press "Sound on").
 
 ## 6. Code
 

@@ -49,8 +49,9 @@
 #define STEER_SPEED 180        // small corrections while following (Lab 5 turns)
 #define SPIN_SPEED 180         // turning at an intersection (fast part)
 #define BRAKE_MS 40            // short push the other way to stop the spin quickly
-#define CREEP_ON_MS 25         // creeping: motors on this long...
-#define CREEP_OFF_MS 35        // ...then off this long, then check the sensor again
+#define CREEP_SPEED 230        // correcting after a turn: short strong nudges...
+#define CREEP_ON_MS 60         // ...motors on this long (shorter pulses don't move the car)...
+#define CREEP_OFF_MS 40        // ...then off this long, then check the sensor again
 #define NUDGE_MS 250           // drive forward this long at an intersection so the
                                // wheels are on the crossing before turning
 #define CLEAR_CROSS_MS 200     // after "S", drive this long to get off the crossing
@@ -234,13 +235,14 @@ void atIntersection() {
   ignoreCrossUntil = millis() + 400;
 }
 
-// Turning in place, in 4 steps, so it ends with the middle sensor on the new
-// line instead of sliding past it:
-//   1. spin fast until the middle sensor leaves the line we're on
-//   2. keep spinning fast until the LEADING side sensor (the right one when
-//      spinning right) touches the next line: that's the early warning
-//   3. brake, then creep in small pulses until the MIDDLE sensor is on it
-//   4. if it still slid past, creep back the other way until it's on the line
+// Turning in place, so it ends with the middle sensor on the new line
+// instead of sliding past it or stopping short:
+//   1. spin until the middle sensor leaves the line we're on
+//   2. keep spinning until the LEADING side sensor (the right one when
+//      spinning right) touches the next line: the early warning
+//   3. keep spinning smoothly (the car is already moving) until the MIDDLE
+//      sensor is on the line, then brake
+//   4. if it still slid past, nudge back until the middle sensor is on it
 // direction: 1 = right (clockwise), -1 = left.
 // At a crossing the next line is the side road (a 90 degree turn). With no
 // road in between, the same steps turn the car all the way around.
@@ -253,10 +255,13 @@ void spinUntilLine(int direction) {
   delay(150);                                                                // clear the tape edge
   while (!onBlack(leading) && !onBlack(LT_MIDDLE)
          && millis() - start < TURN_TIMEOUT_MS) {}                           // step 2
+  unsigned long seen = millis();
+  while (!onBlack(LT_MIDDLE) && millis() - seen < 1500) {}                  // step 3
   brakeSpin(direction);
+  delay(80);                                                                 // let it settle
 
-  if (!creepUntilMiddle(direction, 2000)) {                                 // step 3
-    creepUntilMiddle(-direction, 2500);                                     // step 4: went too far
+  if (!onBlack(LT_MIDDLE)) {                                                 // step 4
+    if (!creepUntilMiddle(-direction, 1500)) creepUntilMiddle(direction, 1500);
   }
   stopMotors();
   delay(100);
@@ -277,7 +282,7 @@ bool creepUntilMiddle(int direction, unsigned long timeoutMs) {
   unsigned long start = millis();
   while (millis() - start < timeoutMs) {
     if (onBlack(LT_MIDDLE)) return true;
-    drive(direction * SPIN_SPEED, -direction * SPIN_SPEED);
+    drive(direction * CREEP_SPEED, -direction * CREEP_SPEED);
     delay(CREEP_ON_MS);
     stopMotors();
     delay(CREEP_OFF_MS);

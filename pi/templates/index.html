@@ -58,6 +58,7 @@
   <header>
     <h1>Delivery Station</h1>
     <div class="controls">
+      <button id="soundBtn" type="button" aria-pressed="false">Sound on</button>
       <button class="danger" id="stopBtn" type="button">Emergency stop</button>
       <button id="resetBtn" type="button">Car is back at HOME</button>
     </div>
@@ -190,6 +191,24 @@ async function refreshPi(s) {
     `<div><dt>${esc(k)}</dt><dd class="${ok === true ? "good" : ok === false ? "bad" : ""}">${esc(v)}</dd></div>`).join("");
 }
 
+// Sound bonus: the laptop says each announcement out loud, the same sentences
+// the Pi speaks. Browsers only allow sound after a click, hence the button.
+let soundOn = false, lastSaid = null;
+$("soundBtn").addEventListener("click", () => {
+  soundOn = !soundOn;
+  $("soundBtn").textContent = soundOn ? "Sound off" : "Sound on";
+  $("soundBtn").setAttribute("aria-pressed", soundOn);
+  if (soundOn && window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance("Sound is on"));
+});
+function speakNew(said) {
+  const newest = said.length ? said[said.length - 1].id : 0;
+  if (lastSaid === null) { lastSaid = newest; return; }   // don't replay old ones on page load
+  for (const s of said) {
+    if (s.id > lastSaid && soundOn && window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(s.text));
+  }
+  lastSaid = newest;
+}
+
 let piTick = 0;
 async function refresh() {
   let s;
@@ -207,6 +226,7 @@ async function refresh() {
     : "";
   $("receivedBtn").hidden = s.state !== "DELIVERING";
   showSensors(s);
+  speakNew(s.said || []);
   if (piTick++ % 5 === 0) refreshPi(s);     // Pi stats every 5 seconds
 
   $("queue").innerHTML = s.queue.map(j =>

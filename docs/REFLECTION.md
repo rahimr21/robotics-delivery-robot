@@ -23,8 +23,13 @@ the demo. Change anything so it sounds like us.
 - Corners didn't trigger intersection detection at first, because at a corner
   only two of the three sensors are on tape. We extended every tape line 4 cm
   past the outer crossings so every crossing is a full plus sign.
-- Turning at intersections. FILL IN: how the turns behaved on the real track
-  and what we tuned (NUDGE_MS, speeds).
+- Turning at intersections. Our first turn stopped the motors when the middle
+  sensor saw the new line, but the car slid past it and got lost. We added an
+  early warning (the side sensor sees the line first) and a brake. Then a
+  correction step using very short motor pulses made the car jitter in place,
+  because the motors need a real push to start moving. We changed it to keep
+  spinning smoothly until the middle sensor is on the line, brake, and only
+  nudge back with stronger pulses if it slid past.
 - FILL IN: anything else that broke during practice runs.
 
 ## Lessons learned

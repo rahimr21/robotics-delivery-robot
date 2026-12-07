@@ -4,3 +4,7 @@ __pycache__/
 .claude/
 # Rahim's Lab 9 files, not part of this project
 lab9-task6/
+
+# raw footage and renders are too big for git
+video/raw/
+video/out/

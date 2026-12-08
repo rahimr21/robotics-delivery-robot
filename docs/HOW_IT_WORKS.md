@@ -78,8 +78,8 @@ straight past the first crossing, right at A, straight, stop at B.
 - Before turning, the car rolls forward a little (NUDGE_MS) so its wheels sit
   on the crossing. Then it spins around the crossing's center.
 - checkObstacle() uses the ultrasonic sensor 10 times a second (Lab 5 math:
-  time x 0.034 / 2 = cm). Under 15 cm: stop and send BLOCKED. It only goes
-  again after the path is clear (over 20 cm) for a full second, so it doesn't
+  time x 0.034 / 2 = cm). Under 15 cm (6 in): stop and send BLOCKED. It only goes
+  again after the path is clear (over 20 cm, 8 in) for a full second, so it doesn't
   jitter.
 - If no sensor sees tape for 0.6 s, the car searches before giving up
   (searchForLine): it turns toward the side it last saw the tape on, then

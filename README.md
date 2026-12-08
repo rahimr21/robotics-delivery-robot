@@ -38,8 +38,8 @@ gets lost or after an emergency stop).
 ## The track
 
 A 3 x 3 grid of black electrical tape on white boards or paper, lines about
-40 to 50 cm apart. Every intersection must be a full plus sign (+), even at
-corners and edges: add a short 4 cm stub of tape where no road continues. The
+18 inches apart. Every intersection must be a full plus sign (+), even at
+corners and edges: add a short 1½ inch stub of tape where no road continues. The
 car only knows it's at an intersection when all three line sensors see black.
 
 ```

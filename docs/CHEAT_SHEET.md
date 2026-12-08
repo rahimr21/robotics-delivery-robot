@@ -25,7 +25,7 @@ each crossing, and reports back.
   whichever side sensor sees the line. It uses the sensors, not a timer, so it
   still works when the batteries get weaker.
 - `checkObstacle`: Lab 5's ultrasonic math (time x 0.034 / 2 = cm). Under
-  15 cm: stop and send BLOCKED. Clear for a second: send CLEAR and go on.
+  15 cm (6 in): stop and send BLOCKED. Clear for a second: send CLEAR and go on.
 - `searchForLine`: lost the tape? Turn toward where it was last seen, then the
   other way. Only if that fails, send LOST.
 - `handleMessage`: reads one line from the Pi (GO, STOP, SENS, MOVE, PING) and

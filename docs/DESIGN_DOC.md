@@ -37,7 +37,7 @@ How they connect:
 ## 3. The environment
 
 The track is a 3 by 3 grid of black electrical tape on a light surface, with
-lines 45 cm apart. The 9 crossings are the places the car can go. Five are
+lines 18 inches apart. The 9 crossings are the places the car can go. Five are
 named: HOME (bottom left, where the car starts), Stop A (top left), Stop B
 (top right), Stop C (bottom right) and Stop D (center).
 
@@ -49,7 +49,7 @@ Constraints the robot has to handle:
 - Priority: some requests are HIGH and must jump the queue.
 - More requests than the robot can handle at once: they wait in a queue.
 
-Every crossing is a full plus sign (the tape runs 4 cm past the outer
+Every crossing is a full plus sign (the tape runs 1½ inches past the outer
 crossings). That way all three line sensors see black at every crossing,
 which is how the car knows it reached one.
 
@@ -128,8 +128,8 @@ tracking.
   left sensor on it, turn left; right sensor, turn right.
 - All three sensors on black: an intersection. Report CROSS and do the next
   route letter.
-- Ultrasonic sensor checked 10 times a second. Closer than 15 cm: stop and send
-  BLOCKED. Clear (over 20 cm) for a full second: send CLEAR and keep going.
+- Ultrasonic sensor checked 10 times a second. Closer than 15 cm (6 in): stop and send
+  BLOCKED. Clear (over 20 cm, 8 in) for a full second: send CLEAR and keep going.
 - No sensor on the tape for 0.6 seconds: stop and send LOST.
 
 ### Human-robot interaction

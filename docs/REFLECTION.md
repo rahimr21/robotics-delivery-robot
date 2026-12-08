@@ -21,7 +21,7 @@ anything so it sounds like us.
   script that sends the compiled program to the Pi over Wi-Fi and uploads it
   from there.
 - Corners didn't trigger intersection detection at first, because at a corner
-  only two of the three sensors are on tape. We extended every tape line 4 cm
+  only two of the three sensors are on tape. We extended every tape line 1½ inches
   past the outer crossings so every crossing is a full plus sign.
 - Turning at intersections. Our first turn stopped the motors when the middle
   sensor saw the new line, but the car slid past it and got lost. We added an
@@ -33,7 +33,7 @@ anything so it sounds like us.
 - Corners again: coming into A from the right, the car drove straight past
   it, because A was missing its short stub on the top side. Every crossing
   needs tape on all four sides.
-- The ultrasonic sensor stops the car for anything within 15 cm: a wall past
+- The ultrasonic sensor stops the car for anything within 15 cm (6 in): a wall past
   the edge of the track, a bag, or our own feet. We kept the area around the
   track clear.
 - Dead car batteries: the car stopped moving completely while the Arduino

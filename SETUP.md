@@ -19,7 +19,7 @@ Log in from Rahim's Mac (laptop and Pi both on the hotspot):
 ssh -i ~/.ssh/id_ed25519_bc rahim@deliverypi.local
 ```
 
-If `deliverypi.local` doesn't resolve, find the Pi's address in the phone's hotspot device list (or ask Claude to scan for it) and use that instead.
+If `deliverypi.local` doesn't resolve, find the Pi's address in the phone's hotspot device list and use that instead.
 
 Say something out loud (speaker or earbuds in the Pi's headphone jack):
 

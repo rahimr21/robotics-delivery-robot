@@ -103,11 +103,6 @@ Course material
   Drive
 - Final project description from Prof. Biswas
 
-AI tools
-- Claude (Anthropic), used to plan the system, write and explain code, set
-  up the Raspberry Pi over SSH, debug the Wi-Fi and power problems, and draft
-  this document. Every team member reviewed the code and can explain it.
-
 Documentation
 - Raspberry Pi documentation (headless setup, power requirements)
 - Flask and pyserial documentation
